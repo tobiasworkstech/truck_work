@@ -1,0 +1,38 @@
+name: truck_work_customer
+description: Truck Work Customer app.
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.11.5
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  flutter_riverpod: ^2.6.1
+  go_router: ^14.6.1
+  flutter_map: ^7.0.2
+  latlong2: ^0.9.1
+  url_launcher: ^6.3.1
+  truck_work_core:
+    path: ../../packages/core
+  open_filex: ^4.7.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.1
+
+flutter:
+  uses-material-design: true
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  remove_alpha_ios: true
+  image_path: "../../packages/core/assets/logo_square.png"
+  background_color_ios: "#f5f1e8"
+  adaptive_icon_background: "#f5f1e8"
+  adaptive_icon_foreground: "../../packages/core/assets/logo_square.png"

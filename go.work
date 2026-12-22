@@ -1,0 +1,13 @@
+go 1.25.6
+
+use (
+	./pkg
+	./services/api-gateway
+	./services/dispatch-svc
+	./services/invoice-svc
+	./services/notification-svc
+	./services/payout-svc
+	./services/ticket-svc
+	./services/tracking-svc
+	./services/truck-svc
+)

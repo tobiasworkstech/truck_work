@@ -1,0 +1,335 @@
+{
+  "uid": "truck-work-driver",
+  "title": "Truck Work — Driver Dashboard",
+  "description": "Per-driver drill-in. Pick a driver from the combobox; every panel filters to their jobs, tickets, payouts, location pings, and (via trace_id links in logs) their distributed traces.",
+  "tags": ["truckwork", "driver"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "refresh": "30s",
+  "time": { "from": "now-7d", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "ds_pg",
+        "label": "Postgres",
+        "type": "datasource",
+        "query": "postgres",
+        "hide": 2,
+        "current": { "text": "Postgres", "value": "Postgres" }
+      },
+      {
+        "name": "ds_prom",
+        "label": "Prometheus",
+        "type": "datasource",
+        "query": "prometheus",
+        "hide": 2,
+        "current": { "text": "Prometheus", "value": "Prometheus" }
+      },
+      {
+        "name": "ds_loki",
+        "label": "Loki",
+        "type": "datasource",
+        "query": "loki",
+        "hide": 2,
+        "current": { "text": "Loki", "value": "Loki" }
+      },
+      {
+        "name": "ds_tempo",
+        "label": "Tempo",
+        "type": "datasource",
+        "query": "tempo",
+        "hide": 2,
+        "current": { "text": "Tempo", "value": "Tempo" }
+      },
+      {
+        "name": "driver",
+        "label": "Driver",
+        "type": "query",
+        "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+        "query": "SELECT name AS __text, id::text AS __value FROM drivers ORDER BY name",
+        "refresh": 2,
+        "includeAll": false,
+        "multi": false,
+        "sort": 1
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 100,
+      "type": "row",
+      "title": "Headline — driver = $driver",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 }
+    },
+    {
+      "id": 1,
+      "title": "Driver",
+      "type": "stat",
+      "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 1 },
+      "targets": [ { "refId": "A", "format": "table", "rawSql": "SELECT name FROM drivers WHERE id = '$driver'::uuid" } ],
+      "options": { "textMode": "value", "colorMode": "background", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "/.*/", "values": false } },
+      "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "blue" } } }
+    },
+    {
+      "id": 2,
+      "title": "Jobs total",
+      "type": "stat",
+      "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+      "gridPos": { "h": 4, "w": 3, "x": 6, "y": 1 },
+      "targets": [ { "refId": "A", "format": "table", "rawSql": "SELECT count(*) AS v FROM jobs WHERE driver_id = '$driver'::uuid" } ],
+      "fieldConfig": { "defaults": { "noValue": "0" } }
+    },
+    {
+      "id": 3,
+      "title": "In flight",
+      "type": "stat",
+      "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+      "gridPos": { "h": 4, "w": 3, "x": 9, "y": 1 },
+      "targets": [ { "refId": "A", "format": "table", "rawSql": "SELECT count(*) AS v FROM jobs WHERE driver_id = '$driver'::uuid AND status IN ('accepted','en_route','on_site','en_route_dropoff')" } ],
+      "fieldConfig": { "defaults": { "noValue": "0", "color": { "mode": "fixed", "fixedColor": "green" } } }
+    },
+    {
+      "id": 4,
+      "title": "Completed",
+      "type": "stat",
+      "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+      "gridPos": { "h": 4, "w": 3, "x": 12, "y": 1 },
+      "targets": [ { "refId": "A", "format": "table", "rawSql": "SELECT count(*) AS v FROM jobs WHERE driver_id = '$driver'::uuid AND status = 'completed'" } ],
+      "fieldConfig": { "defaults": { "noValue": "0", "color": { "mode": "fixed", "fixedColor": "purple" } } }
+    },
+    {
+      "id": 5,
+      "title": "Pay pending",
+      "type": "stat",
+      "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+      "gridPos": { "h": 4, "w": 3, "x": 15, "y": 1 },
+      "targets": [ { "refId": "A", "format": "table", "rawSql": "SELECT COALESCE(SUM(amount),0)::float AS v FROM payouts WHERE driver_id = '$driver'::uuid AND status IN ('draft','pending')" } ],
+      "fieldConfig": { "defaults": { "noValue": "0", "unit": "currencyUSD", "color": { "mode": "fixed", "fixedColor": "orange" } } }
+    },
+    {
+      "id": 6,
+      "title": "Pay total",
+      "type": "stat",
+      "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+      "gridPos": { "h": 4, "w": 3, "x": 18, "y": 1 },
+      "targets": [ { "refId": "A", "format": "table", "rawSql": "SELECT COALESCE(SUM(amount),0)::float AS v FROM payouts WHERE driver_id = '$driver'::uuid" } ],
+      "fieldConfig": { "defaults": { "noValue": "0", "unit": "currencyUSD" } }
+    },
+    {
+      "id": 7,
+      "title": "Tickets total",
+      "type": "stat",
+      "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+      "gridPos": { "h": 4, "w": 3, "x": 21, "y": 1 },
+      "targets": [ { "refId": "A", "format": "table", "rawSql": "SELECT count(*) AS v FROM tickets WHERE driver_id = '$driver'::uuid" } ],
+      "fieldConfig": { "defaults": { "noValue": "0" } }
+    },
+    {
+      "id": 200,
+      "type": "row",
+      "title": "Breakdown",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 5 }
+    },
+    {
+      "id": 10,
+      "title": "Jobs by status",
+      "type": "piechart",
+      "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 6 },
+      "targets": [
+        { "refId": "A", "format": "table", "rawSql": "SELECT status, count(*) AS c FROM jobs WHERE driver_id = '$driver'::uuid GROUP BY status ORDER BY c DESC" }
+      ],
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "values": true, "fields": "/^c$/" },
+        "legend": { "displayMode": "table", "placement": "right", "values": ["value", "percent"] }
+      }
+    },
+    {
+      "id": 11,
+      "title": "Tickets by status",
+      "type": "piechart",
+      "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 6 },
+      "targets": [
+        { "refId": "A", "format": "table", "rawSql": "SELECT status, count(*) AS c FROM tickets WHERE driver_id = '$driver'::uuid GROUP BY status ORDER BY c DESC" }
+      ],
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "values": true, "fields": "/^c$/" },
+        "legend": { "displayMode": "table", "placement": "right", "values": ["value", "percent"] }
+      }
+    },
+    {
+      "id": 12,
+      "title": "Jobs completed per day",
+      "type": "timeseries",
+      "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 6 },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawSql": "SELECT date_trunc('day', updated_at) AS time, count(*)::int AS \"completed\" FROM jobs WHERE driver_id = '$driver'::uuid AND status = 'completed' AND $__timeFilter(updated_at) GROUP BY 1 ORDER BY 1"
+        }
+      ],
+      "fieldConfig": { "defaults": { "custom": { "drawStyle": "bars", "fillOpacity": 80 } } }
+    },
+    {
+      "id": 300,
+      "type": "row",
+      "title": "Recent activity",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 14 }
+    },
+    {
+      "id": 20,
+      "title": "Recent jobs",
+      "type": "table",
+      "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+      "gridPos": { "h": 10, "w": 12, "x": 0, "y": 15 },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawSql": "SELECT j.created_at AS created, j.status, j.pickup, j.dropoff, c.name AS customer FROM jobs j JOIN customers c ON c.id = j.customer_id WHERE j.driver_id = '$driver'::uuid ORDER BY j.created_at DESC LIMIT 25"
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "title": "Recent payouts",
+      "type": "table",
+      "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+      "gridPos": { "h": 10, "w": 12, "x": 12, "y": 15 },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawSql": "SELECT id, amount, status, created_at AS created, paid_at FROM payouts WHERE driver_id = '$driver'::uuid ORDER BY created_at DESC LIMIT 25"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "amount" }, "properties": [ { "id": "unit", "value": "currencyUSD" } ] }
+        ]
+      }
+    },
+    {
+      "id": 22,
+      "title": "Recent tickets",
+      "type": "table",
+      "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 25 },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawSql": "SELECT t.created_at AS created, t.status, t.notes, t.route_distance_meters AS dist_m, t.route_duration_seconds AS dur_s, c.name AS customer FROM tickets t LEFT JOIN customers c ON c.id = t.customer_id WHERE t.driver_id = '$driver'::uuid ORDER BY t.created_at DESC LIMIT 25"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "dist_m" }, "properties": [ { "id": "unit", "value": "lengthm" } ] },
+          { "matcher": { "id": "byName", "options": "dur_s" },  "properties": [ { "id": "unit", "value": "s" } ] }
+        ]
+      }
+    },
+    {
+      "id": 400,
+      "type": "row",
+      "title": "Last-mile location",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 33 }
+    },
+    {
+      "id": 30,
+      "title": "Driver pings (last 500)",
+      "type": "geomap",
+      "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+      "gridPos": { "h": 12, "w": 16, "x": 0, "y": 34 },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawSql": "SELECT pinged_at AS time, ST_Y(geom) AS latitude, ST_X(geom) AS longitude, speed, heading FROM location_history WHERE driver_id = '$driver'::uuid ORDER BY pinged_at DESC LIMIT 500"
+        }
+      ],
+      "options": {
+        "view": { "id": "fit", "lat": 0, "lon": 0, "zoom": 4 },
+        "controls": { "mouseWheelZoom": true, "showZoom": true, "showAttribution": true, "showScale": true }
+      }
+    },
+    {
+      "id": 31,
+      "title": "Most recent ping",
+      "type": "table",
+      "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+      "gridPos": { "h": 6, "w": 8, "x": 16, "y": 34 },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawSql": "SELECT pinged_at, ST_Y(geom) AS lat, ST_X(geom) AS lng, accuracy, speed, heading FROM location_history WHERE driver_id = '$driver'::uuid ORDER BY pinged_at DESC LIMIT 1"
+        }
+      ]
+    },
+    {
+      "id": 32,
+      "title": "Pings per hour",
+      "type": "timeseries",
+      "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+      "gridPos": { "h": 6, "w": 8, "x": 16, "y": 40 },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawSql": "SELECT date_trunc('hour', pinged_at) AS time, count(*)::int AS \"pings\" FROM location_history WHERE driver_id = '$driver'::uuid AND $__timeFilter(pinged_at) GROUP BY 1 ORDER BY 1"
+        }
+      ],
+      "fieldConfig": { "defaults": { "custom": { "drawStyle": "bars", "fillOpacity": 80 } } }
+    },
+    {
+      "id": 500,
+      "type": "row",
+      "title": "Logs & traces — links land in Tempo via trace_id derivedField",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 46 }
+    },
+    {
+      "id": 40,
+      "title": "Log lines mentioning this driver",
+      "type": "logs",
+      "datasource": { "type": "loki", "uid": "${ds_loki}" },
+      "gridPos": { "h": 10, "w": 24, "x": 0, "y": 47 },
+      "targets": [
+        { "refId": "A", "expr": "{service=~\".+\"} |= \"$driver\"", "maxLines": 200 }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true
+      }
+    },
+    {
+      "id": 41,
+      "title": "Traces touching this driver (TraceQL body search)",
+      "type": "table",
+      "datasource": { "type": "tempo", "uid": "${ds_tempo}" },
+      "gridPos": { "h": 10, "w": 24, "x": 0, "y": 57 },
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "traceql",
+          "query": "{ span.driver_id = \"$driver\" }",
+          "limit": 20
+        }
+      ]
+    }
+  ]
+}

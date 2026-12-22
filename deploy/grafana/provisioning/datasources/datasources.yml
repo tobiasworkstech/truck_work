@@ -1,0 +1,117 @@
+apiVersion: 1
+
+# One-shot cleanup of any datasource records left over from earlier
+# provisioning runs (Grafana refuses to update a datasource's UID, so
+# stale rows with auto-generated UIDs would deadlock the next boot
+# once we started pinning them). Safe to keep — `deleteDatasources` is
+# a no-op when nothing matches.
+deleteDatasources:
+  - { name: Prometheus, orgId: 1 }
+  - { name: Loki,       orgId: 1 }
+  - { name: Postgres,   orgId: 1 }
+  - { name: Tempo,      orgId: 1 }
+
+# Pinned UIDs (`uid: prometheus|loki|postgres|tempo`) so dashboards and
+# cross-datasource hooks reference stable identifiers. Cross-DS hooks
+# (Loki derivedFields → Tempo, Tempo tracesToLogsV2 → Loki, Tempo
+# tracesToMetrics → Prometheus) are configured below — they reference
+# UIDs by literal string and survive volume resets because the UIDs are
+# pinned in this same file.
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    access: proxy
+    uid: prometheus
+    url: http://prometheus:9090
+    isDefault: true
+    jsonData:
+      # Exemplars carry a trace_id; when present, Prometheus panels render
+      # a "View Trace" pill that opens the span in Tempo. Harmless when no
+      # exemplars are recorded yet (the SDK doesn't emit them today).
+      exemplarTraceIdDestinations:
+        - name: trace_id
+          datasourceUid: tempo
+          urlDisplayLabel: "Open in Tempo"
+
+  - name: Loki
+    type: loki
+    access: proxy
+    uid: loki
+    url: http://loki:3100
+    jsonData:
+      # Match the trace_id attribute that pkg/log's slog handler stamps on
+      # every record emitted under an active span. Vector's docker_logs
+      # source wraps the Go service stdout JSON as a string value, so the
+      # inner trace_id appears with escaped quotes: \"trace_id\":\"<hex>\".
+      # The character class `[\\":]+` accepts both `":"` and `\":\"`,
+      # and the {32} anchor pins to OTel's 16-byte trace id so unrelated
+      # hex strings don't false-positive.
+      derivedFields:
+        - name: trace_id
+          datasourceUid: tempo
+          matcherType: regex
+          matcherRegex: 'trace_id[\\":]+([a-f0-9]{32})'
+          url: "$${__value.raw}"
+          urlDisplayLabel: "View Trace"
+
+  - name: Postgres
+    type: postgres
+    access: proxy
+    uid: postgres
+    url: postgres:5432
+    user: grafana_ro
+    secureJsonData:
+      password: grafana_ro
+    jsonData:
+      database: truckwork
+      sslmode: disable
+      # postgresVersion matches the postgis image in docker-compose.yml.
+      # Bump alongside the postgres image.
+      postgresVersion: 1900
+      timescaledb: false
+      maxOpenConns: 10
+      maxIdleConns: 2
+      connMaxLifetime: 14400
+
+  - name: Tempo
+    type: tempo
+    access: proxy
+    uid: tempo
+    url: http://tempo:3200
+    jsonData:
+      # Service dependency graph rendered from span data — needs a
+      # Prometheus DS for the metrics-backed node graph.
+      nodeGraph:
+        enabled: true
+      serviceMap:
+        datasourceUid: prometheus
+      search:
+        hide: false
+      # Trace → Logs jump. From any span panel, "Logs for this span" hits
+      # Loki filtered by service.name and trace_id. Window is the span's
+      # own time ± 5 min so neighbouring log lines come along for context.
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: '-5m'
+        spanEndTimeShift: '5m'
+        tags:
+          - { key: 'service.name', value: 'service' }
+        filterByTraceID: true
+        filterBySpanID: false
+      # Trace → Metrics jump. From any span panel, "Metrics for this span"
+      # hits Prometheus with the standard RED queries scoped to the span's
+      # service. ±2 min so the request lands inside at least one window.
+      tracesToMetrics:
+        datasourceUid: prometheus
+        spanStartTimeShift: '-2m'
+        spanEndTimeShift: '2m'
+        tags:
+          - { key: 'service.name', value: 'service' }
+        queries:
+          - name: 'Request rate (req/s)'
+            query: 'sum(rate(truckwork_http_requests_total{$$__tags}[$$__rate_interval]))'
+          - name: 'P95 latency (ms)'
+            query: 'histogram_quantile(0.95, sum by (le)(rate(truckwork_http_request_duration_ms_bucket{$$__tags}[$$__rate_interval])))'
+          - name: '5xx rate'
+            query: 'sum(rate(truckwork_http_requests_total{$$__tags,status=~"5.."}[$$__rate_interval]))'

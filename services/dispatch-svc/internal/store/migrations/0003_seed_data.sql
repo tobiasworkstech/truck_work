@@ -1,0 +1,2 @@
+INSERT INTO customers (id, name) VALUES ('11111111-1111-1111-1111-111111111111', 'Acme Construction') ON CONFLICT (id) DO NOTHING;
+INSERT INTO drivers (id, name, status) VALUES ('22222222-2222-2222-2222-222222222222', 'John Doe', 'available') ON CONFLICT (id) DO NOTHING;

@@ -1,0 +1,542 @@
+x-go-env: &go-env
+  POSTGRES_DSN: "postgres://${POSTGRES_USER:-truckwork}:${POSTGRES_PASSWORD:-truckwork}@postgres:5432/${POSTGRES_DB:-truckwork}?sslmode=disable"
+  NATS_URL: "nats://nats-1:4222,nats-2:4222,nats-3:4222"
+  AUTH_ENABLED: "${AUTH_ENABLED:-false}"
+  # Explicit opt-in to serve unauthenticated. The Go services fail CLOSED
+  # (refuse to boot) when AUTH_ENABLED=false unless this is set. This is the
+  # local dev stack, so it defaults true — NEVER set it in production.
+  INSECURE_ALLOW_NO_AUTH: "${INSECURE_ALLOW_NO_AUTH:-true}"
+  # Dev login (fixed, public tokens) is off; empty keeps the config.yml value.
+  # With auth on it also needs INSECURE_ALLOW_DEV_LOGIN=true. rebuild.sh sets
+  # both for local runs; NEVER set them in production.
+  DEV_LOGIN_ENABLED: "${DEV_LOGIN_ENABLED:-}"
+  INSECURE_ALLOW_DEV_LOGIN: "${INSECURE_ALLOW_DEV_LOGIN:-false}"
+  OIDC_ISSUER: "http://localhost:8080/realms/truckwork"
+  OIDC_CLIENT_ID: "truckwork-api"
+  LOG_LEVEL: "info"
+  # Point every Go service at the OTel collector by default. Empty disables
+  # tracing; set OTEL_EXPORTER_OTLP_ENDPOINT="" in your shell to opt out
+  # locally without rebuilding. Spans flow: service → otel-collector → tempo
+  # → grafana. The collector is only running when the `trace` profile is up;
+  # when it isn't, the OTLP dialer logs warnings and the binaries keep going.
+  OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:-otel-collector:4317}"
+
+x-go-deps: &go-deps
+  postgres:
+    condition: service_healthy
+  nats-1:
+    condition: service_healthy
+
+# Services that verify tokens also wait until the truckwork realm answers.
+x-go-auth-deps: &go-auth-deps
+  postgres:
+    condition: service_healthy
+  nats-1:
+    condition: service_healthy
+  keycloak:
+    condition: service_healthy
+
+# Maps `localhost` inside Go containers to the docker host so that
+# OIDC discovery URL `http://localhost:8080/...` reaches Keycloak via its
+# published port. This keeps token `iss` consistent across mobile/web/curl
+# (all hit `http://localhost:8080`) and the in-docker JWT verifier.
+x-go-extra-hosts: &go-extra-hosts
+  - "localhost:host-gateway"
+
+services:
+  nats-1:
+    image: nats:2.15.4-alpine
+    command: ["-js", "--server_name", "nats-1", "-m", "8222", "--cluster_listen", "nats://0.0.0.0:6222", "--cluster_name", "TRUCKWORK", "--routes", "nats://nats-2:6222,nats://nats-3:6222"]
+    ports:
+      - "127.0.0.1:4222:4222"
+      - "127.0.0.1:8222:8222"
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8222/healthz"]
+      interval: 5s
+      timeout: 2s
+      retries: 10
+
+  nats-2:
+    image: nats:2.15.4-alpine
+    command: ["-js", "--server_name", "nats-2", "-m", "8222", "--cluster_listen", "nats://0.0.0.0:6222", "--cluster_name", "TRUCKWORK", "--routes", "nats://nats-1:6222,nats://nats-3:6222"]
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8222/healthz"]
+      interval: 5s
+      timeout: 2s
+      retries: 10
+
+  nats-3:
+    image: nats:2.15.4-alpine
+    command: ["-js", "--server_name", "nats-3", "-m", "8222", "--cluster_listen", "nats://0.0.0.0:6222", "--cluster_name", "TRUCKWORK", "--routes", "nats://nats-1:6222,nats://nats-2:6222"]
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8222/healthz"]
+      interval: 5s
+      timeout: 2s
+      retries: 10
+
+  postgres:
+    image: postgis/postgis:19-3.7-alpine
+    platform: linux/amd64
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-truckwork}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-truckwork}
+      POSTGRES_DB: ${POSTGRES_DB:-truckwork}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres19-data:/var/lib/postgresql
+      - ./deploy/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-truckwork}"]
+      interval: 5s
+      timeout: 2s
+      retries: 10
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.4
+    # --import-realm auto-imports any JSON in /opt/keycloak/data/import/ if the
+    # realm does not already exist in the DB — idempotent across restarts.
+    command: ["start-dev", "--import-realm"]
+    environment:
+      # First-boot admin account. The .env names are unchanged.
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/${KEYCLOAK_DB:-keycloak}
+      KC_DB_USERNAME: ${POSTGRES_USER:-truckwork}
+      KC_DB_PASSWORD: ${POSTGRES_PASSWORD:-truckwork}
+      KC_HEALTH_ENABLED: "true"
+      KC_HOSTNAME_STRICT: "false"
+      # Pin the public URL so token `iss` is stable across access paths.
+      KC_HOSTNAME: "http://localhost:8080"
+      KC_HTTP_ENABLED: "true"
+    volumes:
+      - ./deploy/keycloak/realm-export.json:/opt/keycloak/data/import/realm-export.json:ro
+    ports:
+      - "127.0.0.1:8080:8080"
+    # Healthy only once the truckwork realm answers. The image has no curl or
+    # wget, so this speaks HTTP through bash.
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/8080 &&
+          printf 'GET /realms/truckwork/.well-known/openid-configuration HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          read -r -t 5 status <&3 && [[ $$status == *" 200 "* ]]
+      interval: 5s
+      timeout: 10s
+      retries: 40
+      start_period: 20s
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  minio:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - minio-data:/data
+
+  # Local SMTP sink: notification-svc delivers real email here; every
+  # message is inspectable in the web inbox at http://localhost:8025.
+  # Nothing ever leaves the machine.
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    ports:
+      - "127.0.0.1:1025:1025" # SMTP
+      - "127.0.0.1:8025:8025" # web inbox
+    restart: unless-stopped
+
+  prometheus:
+    profiles: ["metrics"]
+    image: prom/prometheus:v3.17.0
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/prometheus/rules.yml:/etc/prometheus/rules.yml:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  loki:
+    profiles: ["logs"]
+    image: grafana/loki:3.7.11
+    command: ["-config.file=/etc/loki/loki-config.yml"]
+    volumes:
+      - ./deploy/loki/loki-config.yml:/etc/loki/loki-config.yml:ro
+    ports:
+      - "127.0.0.1:3100:3100"
+
+  vector:
+    profiles: ["logs"]
+    image: timberio/vector:0.64.0-alpine
+    command: ["--config", "/etc/vector/vector.toml"]
+    volumes:
+      - ./deploy/vector/vector.toml:/etc/vector/vector.toml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on:
+      - loki
+    restart: unless-stopped
+
+  tempo:
+    profiles: ["trace"]
+    image: grafana/tempo:3.1.2
+    command: ["-config.file=/etc/tempo/tempo.yml"]
+    user: "0"
+    volumes:
+      - ./deploy/tempo/tempo.yml:/etc/tempo/tempo.yml:ro
+      - tempo-data:/var/tempo
+    ports:
+      # Tempo's query API — Grafana hits this for trace lookups. Internal
+      # OTLP ingest on 4317/4318 stays unexposed; only the otel-collector
+      # forwards to it inside the docker network.
+      - "127.0.0.1:3200:3200"
+
+  otel-collector:
+    profiles: ["trace"]
+    image: otel/opentelemetry-collector-contrib:0.167.0
+    command: ["--config=/etc/otelcol-contrib/config.yml"]
+    volumes:
+      - ./deploy/otel/otel-collector.yml:/etc/otelcol-contrib/config.yml:ro
+    ports:
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
+      - "127.0.0.1:8888:8888"
+    depends_on:
+      - tempo
+
+  grafana:
+    profiles: ["grafana"]
+    image: grafana/grafana:13.4.0
+    environment:
+      # Anonymous users can browse provisioned dashboards (Viewer role),
+      # but the Assistant plugin refuses anonymous sessions — you have to
+      # sign in to use it. So we keep the login form enabled and ship
+      # default admin/admin credentials. Override with GF_SECURITY_ADMIN_*
+      # for anything beyond local dev.
+      GF_SECURITY_ADMIN_USER: "${GRAFANA_ADMIN_USER:-admin}"
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:-admin}"
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "false"
+      # Land users on the unified overview dashboard. UID matches
+      # truck_work_overview.json so the provisioned org default points at
+      # the right thing once Grafana boots.
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: "/etc/grafana/provisioning/dashboards/truck_work_overview.json"
+      # Grafana Assistant is an LLM-powered chat panel inside Grafana that
+      # can author panels, query datasources, and explain dashboards. The
+      # graphviz panel is used by the architecture-overview dashboard.
+      GF_PLUGINS_PREINSTALL: "grafana-graphviz-panel,grafana-assistant-app"
+      # Allow loading the assistant app even though it's signed for the
+      # community catalog rather than this org.
+      GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS: "grafana-assistant-app"
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+
+  dispatch-svc:
+    build:
+      context: .
+      dockerfile: services/dispatch-svc/Dockerfile
+    image: truckwork/dispatch-svc:dev
+    environment:
+      <<: *go-env
+      HTTP_ADDR: ":8081"
+      # Operator-driven onboarding provisions Keycloak logins. localhost:8080
+      # reaches Keycloak via the localhost:host-gateway mapping (same as the
+      # OIDC issuer), keeping tokens issuer-consistent across access paths.
+      KEYCLOAK_ADMIN_URL: "http://localhost:8080"
+      KEYCLOAK_REALM: "truckwork"
+      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
+      LOGIN_URL: "http://localhost:8090/oauth/login"
+      # Static bearer for the service-to-service /internal/contacts
+      # endpoint (notification-svc resolves recipients through it).
+      # Dev default; production must override. Never routed by the
+      # gateway.
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-truckwork-internal-dev}
+      # Onboarding invite emails go to Mailpit locally (real delivery,
+      # inspectable at :8025). Temp passwords are sent directly, never
+      # via the event bus.
+      SMTP_ADDR: "${SMTP_ADDR:-mailpit:1025}"
+      SMTP_FROM: "${SMTP_FROM:-no-reply@truckwork.local}"
+    volumes:
+      - ./config.yml:/app/config.yml:ro
+    working_dir: /app
+    ports:
+      - "127.0.0.1:8081:8081"
+    depends_on: *go-auth-deps
+    extra_hosts: *go-extra-hosts
+    restart: unless-stopped
+
+  ticket-svc:
+    build:
+      context: .
+      dockerfile: services/ticket-svc/Dockerfile
+    image: truckwork/ticket-svc:dev
+    environment:
+      <<: *go-env
+      HTTP_ADDR: ":8082"
+      MINIO_ENDPOINT: "minio:9000"
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      MINIO_BUCKET: "tickets"
+      MINIO_USE_SSL: "false"
+      MINIO_REGION: "us-east-1"
+      TRACKING_URL: "http://tracking-svc:8083/tracking"
+      OSRM_BASE_URL: ${OSRM_BASE_URL:-https://router.project-osrm.org}
+    volumes:
+      - ./config.yml:/app/config.yml:ro
+    working_dir: /app
+    ports:
+      - "127.0.0.1:8082:8082"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats-1:
+        condition: service_healthy
+      minio:
+        condition: service_started
+      keycloak:
+        condition: service_healthy
+    extra_hosts: *go-extra-hosts
+    restart: unless-stopped
+
+  tracking-svc:
+    build:
+      context: .
+      dockerfile: services/tracking-svc/Dockerfile
+    image: truckwork/tracking-svc:dev
+    environment:
+      <<: *go-env
+      HTTP_ADDR: ":8083"
+    volumes:
+      - ./config.yml:/app/config.yml:ro
+    working_dir: /app
+    ports:
+      - "127.0.0.1:8083:8083"
+    depends_on: *go-auth-deps
+    extra_hosts: *go-extra-hosts
+    restart: unless-stopped
+
+  truck-svc:
+    build:
+      context: .
+      dockerfile: services/truck-svc/Dockerfile
+    image: truckwork/truck-svc:dev
+    environment:
+      <<: *go-env
+      HTTP_ADDR: ":8084"
+    volumes:
+      - ./config.yml:/app/config.yml:ro
+    working_dir: /app
+    ports:
+      - "127.0.0.1:8084:8084"
+    depends_on: *go-auth-deps
+    extra_hosts: *go-extra-hosts
+    restart: unless-stopped
+
+  invoice-svc:
+    build:
+      context: .
+      dockerfile: services/invoice-svc/Dockerfile
+    image: truckwork/invoice-svc:dev
+    environment:
+      <<: *go-env
+      HTTP_ADDR: ":8085"
+      # PDF generation embeds ticket photos by reading them straight from MinIO.
+      # Same bucket as ticket-svc; fall back to text-only PDF if MinIO is down.
+      MINIO_ENDPOINT: "minio:9000"
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      MINIO_BUCKET: "tickets"
+      MINIO_USE_SSL: "false"
+    volumes:
+      - ./config.yml:/app/config.yml:ro
+    working_dir: /app
+    ports:
+      - "127.0.0.1:8085:8085"
+    depends_on: *go-auth-deps
+    extra_hosts: *go-extra-hosts
+    restart: unless-stopped
+
+  payout-svc:
+    build:
+      context: .
+      dockerfile: services/payout-svc/Dockerfile
+    image: truckwork/payout-svc:dev
+    environment:
+      <<: *go-env
+      HTTP_ADDR: ":8086"
+    volumes:
+      - ./config.yml:/app/config.yml:ro
+    working_dir: /app
+    ports:
+      - "127.0.0.1:8086:8086"
+    depends_on: *go-auth-deps
+    extra_hosts: *go-extra-hosts
+    restart: unless-stopped
+
+  notification-svc:
+    build:
+      context: .
+      dockerfile: services/notification-svc/Dockerfile
+    image: truckwork/notification-svc:dev
+    environment:
+      <<: *go-env
+      HTTP_ADDR: ":8087"
+      # Email goes to Mailpit — real SMTP delivery, fully local, every
+      # message inspectable at http://localhost:8025. SMS/push stay on
+      # the Log provider until Twilio/FCM creds are supplied.
+      SMTP_ADDR: "${SMTP_ADDR:-mailpit:1025}"
+      SMTP_FROM: "${SMTP_FROM:-no-reply@truckwork.local}"
+      # SMS and push stay off (messages are only logged) until these are set.
+      TWILIO_ACCOUNT_SID: "${TWILIO_ACCOUNT_SID:-}"
+      TWILIO_AUTH_TOKEN: "${TWILIO_AUTH_TOKEN:-}"
+      TWILIO_FROM: "${TWILIO_FROM:-}"
+      TWILIO_BASE_URL: "${TWILIO_BASE_URL:-}"
+      FCM_SERVER_KEY: "${FCM_SERVER_KEY:-}"
+      FCM_BASE_URL: "${FCM_BASE_URL:-}"
+      # Recipient resolution via dispatch-svc's internal endpoint.
+      CONTACTS_URL: "http://dispatch-svc:8081"
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-truckwork-internal-dev}
+    volumes:
+      - ./config.yml:/app/config.yml:ro
+    working_dir: /app
+    ports:
+      - "127.0.0.1:8087:8087"
+    depends_on: *go-deps
+    extra_hosts: *go-extra-hosts
+    restart: unless-stopped
+
+  # Single edge router. Proxies /api/<svc>/... to each upstream while
+  # enforcing body cap + per-IP rate limit + security headers + CORS.
+  # Default port 8090 so the existing services on 8081-8087 keep
+  # working — SPAs can opt into the gateway by repointing their proxy
+  # target without code changes.
+  api-gateway:
+    build:
+      context: .
+      dockerfile: services/api-gateway/Dockerfile
+    image: truckwork/api-gateway:dev
+    environment:
+      <<: *go-env
+      HTTP_ADDR: ":8090"
+      DISPATCH_URL: "http://dispatch-svc:8081"
+      TICKET_URL: "http://ticket-svc:8082"
+      TRACKING_URL: "http://tracking-svc:8083"
+      TRUCK_URL: "http://truck-svc:8084"
+      INVOICE_URL: "http://invoice-svc:8085"
+      PAYOUT_URL: "http://payout-svc:8086"
+      NOTIFICATION_URL: "http://notification-svc:8087"
+      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:5175}"
+      # Ingress TLS termination (opt-in, HTTP by default). Generate a dev
+      # cert with `make tls-dev-cert`, then bring the gateway up with
+      # TLS_CERT_FILE=/tls/dev-cert.pem TLS_KEY_FILE=/tls/dev-key.pem (and
+      # set OIDC_REDIRECT_URL to https://…). deploy/tls is mounted at /tls.
+      TLS_CERT_FILE: "${TLS_CERT_FILE:-}"
+      TLS_KEY_FILE: "${TLS_KEY_FILE:-}"
+      # Required when AUTH_ENABLED=true — the gateway refuses to boot on an
+      # unset/dev-default key. Set a strong 32-byte value in .env
+      # (`openssl rand -base64 32`); it encrypts the tw_session cookie.
+      SESSION_KEY: "${SESSION_KEY:-}"
+    volumes:
+      - ./config.yml:/app/config.yml:ro
+      - ./deploy/tls:/tls:ro
+    working_dir: /app
+    ports:
+      - "127.0.0.1:8090:8090"
+    depends_on:
+      dispatch-svc:
+        condition: service_started
+      ticket-svc:
+        condition: service_started
+      tracking-svc:
+        condition: service_started
+      truck-svc:
+        condition: service_started
+      invoice-svc:
+        condition: service_started
+      payout-svc:
+        condition: service_started
+      notification-svc:
+        condition: service_started
+      keycloak:
+        condition: service_healthy
+    extra_hosts: *go-extra-hosts
+    restart: unless-stopped
+
+  admin:
+    image: node:26-alpine
+    working_dir: /app
+    command: sh -c "npm install && exec npm run dev -- --host 0.0.0.0 --port 5173"
+    environment:
+      DISPATCH_URL: "http://dispatch-svc:8081"
+      TICKET_URL: "http://ticket-svc:8082"
+      TRACKING_URL: "http://tracking-svc:8083"
+      TRUCK_URL: "http://truck-svc:8084"
+      INVOICE_URL: "http://invoice-svc:8085"
+      PAYOUT_URL: "http://payout-svc:8086"
+      # Vite picks up VITE_* env vars at dev-server boot and exposes them
+      # through import.meta.env. Mirrors auth.dev_login.enabled from
+      # config.yml so the SPA hides the "Dev login" shortcut when the
+      # backend would reject the fixed tokens anyway.
+      VITE_DEV_LOGIN_ENABLED: "${DEV_LOGIN_ENABLED:-false}"
+      # The api-gateway origin the browser will call directly. Browser
+      # makes the fetch, so "localhost" is the host machine — not the
+      # container. Override for hosted dev / staging deployments.
+      VITE_GATEWAY_URL: "${VITE_GATEWAY_URL:-http://localhost:8090}"
+    volumes:
+      - ./web/admin:/app
+      - admin-node-modules:/app/node_modules
+    ports:
+      - "127.0.0.1:5173:5173"
+    depends_on:
+      - dispatch-svc
+      - ticket-svc
+      - tracking-svc
+      - truck-svc
+      - invoice-svc
+      - payout-svc
+    restart: unless-stopped
+
+  customer:
+    image: node:26-alpine
+    working_dir: /app
+    command: sh -c "npm install && exec npm run dev -- --host 0.0.0.0 --port 5175"
+    environment:
+      DISPATCH_URL: "http://dispatch-svc:8081"
+      INVOICE_URL: "http://invoice-svc:8085"
+      VITE_DEV_LOGIN_ENABLED: "${DEV_LOGIN_ENABLED:-false}"
+      VITE_GATEWAY_URL: "${VITE_GATEWAY_URL:-http://localhost:8090}"
+    volumes:
+      - ./web/customer:/app
+      - customer-node-modules:/app/node_modules
+    ports:
+      - "127.0.0.1:5175:5175"
+    depends_on:
+      - dispatch-svc
+      - invoice-svc
+    restart: unless-stopped
+
+volumes:
+  # One volume per PostgreSQL major version: a new major cannot open the old
+  # data directory. See README "Upgrading from PostgreSQL 16".
+  postgres19-data:
+  minio-data:
+  grafana-data:
+  tempo-data:
+  admin-node-modules:
+  customer-node-modules:

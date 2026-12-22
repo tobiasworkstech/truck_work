@@ -1,0 +1,43 @@
+# Truck Work — runtime config (shared by all backend services).
+#
+# Local dev intentionally runs WITHOUT auth and over plain HTTP. Flip the
+# toggles below when Keycloak is in place and TLS material is provisioned.
+# See README "Enabling auth" for the upgrade procedure.
+#
+# Service environment variables override auth fields:
+#   AUTH_ENABLED, OIDC_ISSUER, OIDC_CLIENT_ID
+# Ingress TLS is configured on the api-gateway via TLS_CERT_FILE /
+# TLS_KEY_FILE env (see .env.example + `make tls-dev-cert`). The `tls:`
+# block below is not read by any service today (reserved for per-service TLS).
+
+auth:
+  enabled: false
+  # Dev-only login bypass for local tests. Off by default. When enabled,
+  # the services accept these fixed bearer tokens:
+  #   truckwork-dev-admin                            → alice-equivalent (admin+dispatcher)
+  #   truckwork-dev-driver, truckwork-dev-driver-bob → Bob   (22222222-…)
+  #   truckwork-dev-driver-joe                       → Joe   (55555555-…)
+  #   truckwork-dev-driver-peter                     → Peter (77777777-…)
+  #   truckwork-dev-customer                         → Carol (11111111-…)
+  # With auth on, a service refuses to start with dev login enabled unless
+  # INSECURE_ALLOW_DEV_LOGIN=true is also set. DEV_LOGIN_ENABLED overrides
+  # this value; rebuild.sh sets both for local runs. The web and mobile
+  # apps show their "Dev login" buttons only when it is on.
+  dev_login:
+    enabled: false
+  oidc:
+    issuer: "http://localhost:8080/realms/truckwork"
+    client_id: "truckwork-api"
+
+tls:
+  enabled: false
+  cert_file: ""
+  key_file: ""
+
+observability:
+  # Services continue to emit logs/metrics/traces internally. These toggles
+  # only control which observability containers are started by `make up`.
+  logs: true
+  metrics: true
+  trace: true
+  grafana: true

@@ -1,0 +1,25 @@
+name: truck_work_mobile
+
+packages:
+  - apps/*
+  - packages/*
+
+command:
+  bootstrap:
+    runPubGetInParallel: true
+  clean:
+    hooks:
+      post: melos exec --concurrency=1 -- "flutter clean"
+
+scripts:
+  analyze:
+    description: Run flutter analyze across all packages
+    run: melos exec --concurrency=1 -- "flutter analyze"
+
+  format:
+    description: Format every package
+    run: melos exec --concurrency=1 -- "dart format ."
+
+  test:
+    description: Run tests across all packages
+    run: melos exec --concurrency=1 --dir-exists=test -- "flutter test"

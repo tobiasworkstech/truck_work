@@ -1,0 +1,218 @@
+{
+  "uid": "tempo-traces",
+  "title": "Truck Work \u2014 Traces",
+  "description": "TraceQL search over Tempo. $ds_tempo + $service drive every panel.",
+  "tags": [
+    "truckwork",
+    "tempo",
+    "traces"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "refresh": "30s",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "ds_tempo",
+        "label": "Tempo",
+        "type": "datasource",
+        "query": "tempo",
+        "current": {
+          "text": "Tempo",
+          "value": "Tempo"
+        },
+        "hide": 2
+      },
+      {
+        "name": "ds_prom",
+        "label": "Prometheus",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {
+          "text": "Prometheus",
+          "value": "Prometheus"
+        },
+        "hide": 2
+      },
+      {
+        "name": "service",
+        "label": "Service",
+        "type": "custom",
+        "query": "All : .+, dispatch-svc : dispatch-svc, ticket-svc : ticket-svc, tracking-svc : tracking-svc, truck-svc : truck-svc, invoice-svc : invoice-svc, payout-svc : payout-svc, notification-svc : notification-svc",
+        "current": {
+          "text": "All",
+          "value": ".+"
+        },
+        "includeAll": false,
+        "multi": false
+      },
+      {
+        "name": "min_duration",
+        "label": "Min duration",
+        "type": "custom",
+        "query": "0ms : 0ms, 10ms : 10ms, 50ms : 50ms, 100ms : 100ms, 500ms : 500ms, 1s : 1s",
+        "current": {
+          "text": "0ms",
+          "value": "0ms"
+        },
+        "includeAll": false,
+        "multi": false
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Request rate (req/s, proxy)",
+      "description": "Spans aren't aggregated in Tempo dashboards directly \u2014 we proxy via Prometheus HTTP counter so this card stays meaningful.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(truckwork_http_requests_total{service=~\"$service\"}[$__rate_interval]))",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "noValue": "0"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "P95 latency (Prometheus, ms)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 8,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(truckwork_http_request_duration_ms_bucket{service=~\"$service\"}[$__rate_interval])))",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "noValue": "0"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "5xx errors (window)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 16,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(truckwork_http_requests_total{service=~\"$service\",status=~\"5..\"}[$__range]))",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "noValue": "0"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "table",
+      "title": "Recent traces \u2014 { resource.service.name =~ \"$service\" && duration > $min_duration }",
+      "description": "Click a row to open the trace view. Service-name filter and min-duration filter map straight into TraceQL.",
+      "datasource": {
+        "type": "tempo",
+        "uid": "${ds_tempo}"
+      },
+      "gridPos": {
+        "h": 16,
+        "w": 24,
+        "x": 0,
+        "y": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "traceql",
+          "query": "{ resource.service.name =~ \"$service\" && duration > $min_duration }",
+          "limit": 50
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "barchart",
+      "title": "Span count by service (window)",
+      "description": "Lightweight stand-in for the Tempo service map \u2014 the real serviceMap query needs Tempo's metrics_generator which is intentionally disabled in dev. This bar chart pulls from Prometheus HTTP counters, which is the same data source the trace stream is generated from.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 20
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sort_desc(sum by (service) (increase(truckwork_http_requests_total{service=~\"$service\"}[$__range])))",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "options": {
+        "orientation": "horizontal"
+      }
+    }
+  ]
+}

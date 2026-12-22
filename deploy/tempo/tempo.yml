@@ -1,0 +1,31 @@
+# Tempo single-binary config for local dev. Receives OTLP traces from the
+# otel-collector and stores them on a local volume. Grafana queries Tempo
+# at http://tempo:3200 (TraceQL endpoint).
+
+server:
+  http_listen_port: 3200
+  grpc_listen_port: 9095
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 0.0.0.0:4317
+        http:
+          endpoint: 0.0.0.0:4318
+
+# Tempo 3 replaced the ingester and compactor with the live store and the
+# backend scheduler/worker. The live store defaults already flush within
+# seconds, which suits local use. Retention is set on the worker.
+backend_worker:
+  compaction:
+    block_retention: 24h
+
+storage:
+  trace:
+    backend: local
+    local:
+      path: /var/tempo/blocks
+    wal:
+      path: /var/tempo/wal

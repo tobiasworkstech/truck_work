@@ -1,0 +1,2235 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Truck Work — Presentation</title>
+<style>
+  /* Truck Work brand — themed in lockstep with web/admin appearance picker.
+     Default: VS Code-style dark editor (#1e1e1e). Toggle via [data-theme]. */
+  :root{
+    /* Dark = VS Code default-dark editor */
+    --bg:#1e1e1e;
+    --panel:#252526;
+    --panel-2:#2d2d30;
+    --border:#3c3c3c;
+    --text:#d4d4d4;
+    --muted:#858585;
+    --accent:#4fc1ff;
+    --accent-strong:#569cd6;
+    --danger:#f48771;
+    --warn:#dcdcaa;
+    --ok:#4ec9b0;
+
+    --radius:6px;
+
+    /* Diagram colour-coding (kept across themes so the diagram legend stays stable) */
+    --ours:#4fc1ff;          --ours-strong:#1f6feb;
+    --oss:#f48771;           --oss-strong:#e5484d;
+    --obs:#dcdcaa;           --obs-strong:#b58900;
+    --evt:#c586c0;           /* mauve — NATS events */
+
+    color-scheme: dark;
+    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+      "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  /* Explicit dark (same as default) — applied when user picks Dark from the picker. */
+  :root[data-theme="dark"]{
+    --bg:#1e1e1e; --panel:#252526; --panel-2:#2d2d30; --border:#3c3c3c;
+    --text:#d4d4d4; --muted:#858585;
+    --accent:#4fc1ff; --accent-strong:#569cd6;
+    --danger:#f48771; --warn:#dcdcaa; --ok:#4ec9b0;
+    --ours:#4fc1ff; --ours-strong:#1f6feb;
+    --oss:#f48771; --oss-strong:#e5484d;
+    --obs:#dcdcaa; --obs-strong:#b58900;
+    --evt:#c586c0;
+    color-scheme: dark;
+  }
+  /* Light — mirrors web/admin styles.css :root[data-theme="light"] */
+  :root[data-theme="light"]{
+    --bg:#f6f7fb; --panel:#ffffff; --panel-2:#eef2f7; --border:#cbd5e1;
+    --text:#111827; --muted:#64748b;
+    --accent:#0369a1; --accent-strong:#0284c7;
+    --danger:#dc2626; --warn:#b45309; --ok:#15803d;
+    --ours:#0369a1; --ours-strong:#0284c7;
+    --oss:#dc2626; --oss-strong:#b91c1c;
+    --obs:#b45309; --obs-strong:#92400e;
+    --evt:#7c3aed;
+    color-scheme: light;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; font-size:14px; line-height:1.45;
+    color:var(--text); background:var(--bg);
+    overflow:hidden;
+  }
+
+  /* Deck */
+  .deck{position:relative; width:100vw; height:100vh; overflow:hidden}
+  .slide{
+    position:absolute; inset:0; padding:32px 48px 88px;
+    display:none; flex-direction:column; gap:18px;
+    animation:fade .2s ease;
+  }
+  .slide.active{display:flex}
+  @keyframes fade{from{opacity:0; transform:translateY(6px)} to{opacity:1; transform:none}}
+
+  /* Slide header — mirrors admin .header */
+  .slide-head{
+    display:flex; align-items:center; gap:16px;
+    padding:0 0 16px; border-bottom:1px solid var(--border);
+  }
+  .slide-head .brand{display:flex; align-items:center; gap:12px}
+  .slide-head .brand .title{font-size:16px; font-weight:600; letter-spacing:.2px}
+  .slide-head .crumbs{color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.06em}
+  .slide-head .grow{flex:1}
+
+  h1{font-size:28px; margin:0; letter-spacing:0; font-weight:600}
+  h2{font-size:13px; margin:0; color:var(--muted); font-weight:600;
+     text-transform:uppercase; letter-spacing:.06em}
+  h3{margin:0 0 8px; font-size:14px; color:var(--muted); font-weight:600;
+     text-transform:uppercase; letter-spacing:.06em}
+
+  .pill{
+    display:inline-block; padding:2px 8px; border-radius:999px;
+    font-size:11px; font-weight:700; letter-spacing:.06em; text-transform:uppercase;
+    background:var(--panel-2); color:var(--text); border:1px solid var(--border);
+    margin:2px 2px 0 0;
+  }
+  .pill.ours{color:var(--accent); border-color:var(--accent)}
+  .pill.oss{color:var(--danger); border-color:var(--danger)}
+  .pill.obs{color:var(--warn); border-color:var(--warn)}
+
+  .grid{display:grid; gap:16px}
+  .grid.cols-2{grid-template-columns:1fr 1fr}
+  .grid.cols-3{grid-template-columns:repeat(3,1fr)}
+
+  .card{
+    background:var(--panel); border:1px solid var(--border);
+    border-radius:var(--radius); padding:16px;
+  }
+  .card.ours{border-color:var(--accent)}
+  .card.oss{border-color:var(--danger)}
+  .card h3{margin-top:0}
+
+  /* Dense slides (e.g. Security): bound each column to the grid row and let
+     it scroll inside its own card, so long lists never overflow onto the
+     slide footer. Slightly tighter list type reduces the need to scroll. */
+  .grid.fit-cards{ grid-template-rows: minmax(0, 1fr); }
+  .grid.fit-cards > .card{ overflow:auto; min-height:0; }
+  .grid.fit-cards > .card li{ font-size:12.5px; line-height:1.4; }
+
+  ul{margin:6px 0 0; padding-left:18px}
+  li{margin:3px 0}
+  .muted{color:var(--muted)}
+  code{font:12px ui-monospace,Menlo,monospace; color:var(--text); background:var(--panel-2);
+       border:1px solid var(--border); border-radius:4px; padding:0 4px}
+  .kbd{font:12px ui-monospace,Menlo,monospace; padding:1px 6px;
+       border:1px solid var(--border); border-bottom-width:2px;
+       border-radius:var(--radius); background:var(--panel-2); color:var(--text)}
+
+  /* Footer / Nav — mirrors admin .header bar */
+  .footer{
+    position:absolute; left:0; right:0; bottom:0; height:56px; z-index:100;
+    display:flex; align-items:center; gap:12px; padding:0 16px;
+    border-top:1px solid var(--border); background:var(--panel);
+  }
+  .footer .spacer{flex:1}
+  .btn{
+    background:var(--panel-2); color:var(--text); border:1px solid var(--border);
+    border-radius:var(--radius); padding:6px 12px; cursor:pointer;
+    font:inherit; font-weight:500;
+  }
+  .btn:hover{border-color:var(--accent); color:var(--accent)}
+  .btn.primary{background:var(--accent-strong); color:#06121d; border-color:var(--accent-strong); font-weight:700}
+  .btn.primary:hover{background:var(--accent); border-color:var(--accent); color:#06121d}
+  .btn.ghost{background:transparent}
+  .dots{display:flex; gap:6px}
+  .dot{width:8px; height:8px; border-radius:50%; background:var(--border); cursor:pointer; transition:background .15s}
+  .dot:hover{background:var(--muted)}
+  .dot.active{background:var(--accent); box-shadow:0 0 0 3px rgba(56,189,248,.15)}
+  .index{color:var(--muted); font-variant-numeric:tabular-nums; font-size:12px}
+
+  /* Architecture diagram */
+  .diagram-wrap{
+    position:relative; flex:1; min-height:0;
+    border:1px solid var(--border); border-radius:var(--radius);
+    background:var(--panel); overflow:hidden;
+  }
+  .legend{
+    display:flex; gap:16px; align-items:center; padding:10px 14px;
+    color:var(--muted); font-size:12px;
+    border-bottom:1px solid var(--border); background:var(--panel-2);
+  }
+  .swatch{display:inline-block; width:12px; height:12px; border-radius:3px;
+          vertical-align:-1px; margin-right:6px}
+  .swatch.ours{background:var(--accent); border:1px solid var(--accent-strong)}
+  .swatch.oss{background:var(--danger); border:1px solid var(--oss-strong)}
+  .swatch.obs{background:var(--warn); border:1px solid var(--obs-strong)}
+  .diagram-svg{width:100%; height:calc(100% - 41px); display:block; cursor:default}
+  #arch{cursor:grab; touch-action:none; user-select:none; -webkit-user-select:none}
+  #arch.grabbing, #arch.grabbing *{cursor:grabbing !important}
+  .node{cursor:grab}
+  .node.dragging{cursor:grabbing}
+  .node rect{filter:drop-shadow(0 2px 8px rgba(0,0,0,.4))}
+  .node text{pointer-events:none; fill:#fff;
+              font:600 13px ui-sans-serif,system-ui,-apple-system,sans-serif}
+  .node .sub{font:500 11px ui-sans-serif,system-ui,-apple-system,sans-serif;
+              fill:rgba(255,255,255,.82)}
+  .edge{stroke:var(--border); stroke-width:1.5; fill:none; opacity:.9;
+        cursor:help; transition:stroke-width .12s, opacity .12s}
+  .edge.evt{stroke:var(--evt); stroke-dasharray:4 4}
+  .edge.metrics{stroke:var(--ok); stroke-dasharray:2 4; opacity:.65}
+  .edge:hover{stroke-width:3; opacity:1}
+  .edge-hit{stroke:transparent; stroke-width:14; fill:none; cursor:help}
+  .edge-label{font:500 10px ui-monospace,Menlo,monospace; fill:var(--muted);
+              paint-order:stroke; stroke:var(--bg); stroke-width:3; stroke-linejoin:round;
+              pointer-events:none}
+  .group-rect.hovered{filter:brightness(1.15)}
+  /* Diagram toolbar — anchored to the bottom-right corner of the diagram
+     card so it doesn't crowd the diagram or overlap node labels. A single
+     round icon button keeps the chrome minimal. */
+  .toolbar{
+    position:absolute; right:14px; bottom:14px; display:flex; gap:6px;
+    z-index:5;
+  }
+  .toolbar .icon-btn{
+    width:32px; height:32px; padding:0;
+    display:inline-flex; align-items:center; justify-content:center;
+    background:var(--panel); color:var(--muted);
+    border:1px solid var(--border); border-radius:999px;
+    cursor:pointer; transition:color .12s, border-color .12s, background .12s, transform .12s;
+    box-shadow:0 2px 6px rgba(0,0,0,.3);
+  }
+  .toolbar .icon-btn:hover{
+    color:var(--accent); border-color:var(--accent);
+    background:var(--panel-2); transform:translateY(-1px);
+  }
+  .toolbar .icon-btn:active{ transform:translateY(0) }
+  .toolbar .icon-btn svg{ width:16px; height:16px }
+
+  /* Persona pages */
+  .persona-hero{
+    display:grid; grid-template-columns:auto 1fr; gap:18px; align-items:center;
+    padding:20px; border-radius:var(--radius); border:1px solid var(--border);
+    background:var(--panel);
+  }
+  .avatar{
+    width:80px; height:80px; border-radius:var(--radius);
+    display:grid; place-items:center;
+    background:var(--panel-2); border:1px solid var(--border);
+  }
+  .features{display:grid; grid-template-columns:repeat(3,1fr); gap:12px}
+  .feature{
+    padding:12px 14px; border:1px solid var(--border); border-radius:var(--radius);
+    background:var(--panel);
+  }
+  .feature b{display:block; margin-bottom:4px; color:var(--text)}
+  .feature .muted{font-size:13px}
+
+  /* Scenario */
+  .scn{display:grid; grid-template-columns:1.05fr 1fr; gap:16px; flex:1; min-height:0}
+  .scn .lane{display:flex; flex-direction:column; min-height:0; gap:10px}
+  .timeline{
+    flex:1; overflow:auto; border:1px solid var(--border); border-radius:var(--radius);
+    padding:6px; background:var(--panel);
+  }
+  .step{
+    display:grid; grid-template-columns:64px 1fr; gap:10px; padding:10px;
+    border-radius:var(--radius); border:1px solid transparent;
+    border-bottom:1px solid var(--border);
+  }
+  .step:last-child{border-bottom:1px solid transparent}
+  .step.active{border-color:var(--accent); background:rgba(56,189,248,.08)}
+  .step .ts{font:600 12px ui-monospace,Menlo,monospace; color:var(--muted)}
+  .step .who{
+    display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px;
+    font-weight:700; letter-spacing:.06em; text-transform:uppercase;
+    background:var(--panel-2); border:1px solid var(--border); margin-right:6px;
+  }
+  .step .who.driver{color:var(--ok); border-color:var(--ok)}
+  .step .who.admin{color:var(--accent); border-color:var(--accent)}
+  .step .who.customer{color:var(--evt); border-color:var(--evt)}
+  .step .who.system{color:var(--warn); border-color:var(--warn)}
+  .stage{
+    flex:1; min-height:0; border:1px solid var(--border); border-radius:var(--radius);
+    background:var(--panel); position:relative; overflow:hidden;
+  }
+  .stage svg{width:100%; height:100%}
+  .controls{display:flex; gap:8px}
+  .scn-picker{display:flex; flex-wrap:wrap; gap:6px}
+  .scn-pick{
+    padding:6px 12px; border-radius:999px; font-size:11px; font-weight:700;
+    letter-spacing:.06em; text-transform:uppercase; cursor:pointer;
+    background:var(--panel-2); border:1px solid var(--border); color:var(--muted);
+  }
+  .scn-pick:hover{color:var(--text); border-color:var(--accent)}
+  .scn-pick.active{background:var(--accent-strong); border-color:var(--accent-strong); color:#06121d}
+  .badge{
+    display:inline-block; padding:2px 8px; border-radius:999px; font-size:10px;
+    font-weight:700; letter-spacing:.06em; text-transform:uppercase;
+    background:var(--panel-2); border:1px solid var(--border); color:var(--text);
+    margin-left:6px;
+  }
+  .badge.ok{color:var(--ok); border-color:var(--ok)}
+  .badge.bad{color:var(--danger); border-color:var(--danger)}
+  .badge.info{color:var(--accent); border-color:var(--accent)}
+
+  /* Diagram groups — drawn as SVG <g> with rect + label */
+  .group-rect{fill:rgba(255,255,255,.02); stroke-dasharray:4 4; stroke-width:1.5}
+  .group-rect.ours{stroke:var(--accent); fill:rgba(56,189,248,.05)}
+  .group-rect.oss{stroke:var(--danger); fill:rgba(239,68,68,.05)}
+  .group-rect.obs{stroke:var(--warn); fill:rgba(245,158,11,.05)}
+  .group-label{
+    font:700 11px ui-sans-serif,system-ui,-apple-system,sans-serif;
+    letter-spacing:.12em; text-transform:uppercase;
+  }
+  .group-label.ours{fill:var(--accent)}
+  .group-label.oss{fill:var(--danger)}
+  .group-label.obs{fill:var(--warn)}
+
+  /* Inline truck logo in the slide header — same artwork as web/admin Logo.tsx */
+  .logo-mark{display:block}
+
+  /* Theme picker — mirrors web/admin appearance.tsx pill buttons */
+  .theme-picker{display:flex; gap:6px; align-items:center}
+  .theme-opt{
+    display:inline-flex; align-items:center; gap:6px;
+    padding:6px 10px; border-radius:999px; cursor:pointer;
+    background:transparent; color:var(--muted);
+    border:1px solid transparent; font:inherit; font-size:12px;
+  }
+  .theme-opt:hover{background:var(--panel-2); color:var(--text)}
+  .theme-opt.active{background:var(--panel-2); color:var(--text); border-color:var(--border)}
+  .theme-opt .lbl{font-weight:600; letter-spacing:.04em}
+
+  /* Sound toggle — in footer */
+  .sound-toggle{
+    display:inline-flex; align-items:center; gap:8px;
+    padding:6px 12px; border-radius:var(--radius); cursor:pointer;
+    background:var(--panel-2); color:var(--muted);
+    border:1px solid var(--border); font:inherit; font-size:12px;
+    font-weight:600; letter-spacing:.04em; transition:all .15s;
+  }
+  .sound-toggle:hover{color:var(--text); border-color:var(--accent)}
+  .sound-toggle.on{
+    color:#06121d; background:var(--accent); border-color:var(--accent);
+    box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+  }
+  .sound-toggle.on:hover{background:var(--accent-strong); border-color:var(--accent-strong)}
+  .sound-toggle .ico{font-size:14px; line-height:1}
+  .sound-toggle.pulse{animation:soundPulse .4s ease}
+  @keyframes soundPulse{
+    0%{transform:scale(1)} 50%{transform:scale(1.08)} 100%{transform:scale(1)}
+  }
+
+  /* tooltip */
+  .tip{
+    position:fixed; pointer-events:none; padding:10px 12px; max-width:340px;
+    font-size:12px; line-height:1.45;
+    background:var(--panel); border:1px solid var(--border); border-radius:var(--radius);
+    color:var(--text); transform:translate(-50%,calc(-100% - 12px));
+    opacity:0; transition:opacity .12s ease;
+    box-shadow:0 8px 24px rgba(0,0,0,.5);
+    z-index:50;
+  }
+  .tip.show{opacity:1}
+  .tip .tip-title{
+    font-weight:700; font-size:12px; letter-spacing:.04em;
+    color:var(--text); margin-bottom:4px;
+  }
+  .tip .tip-kind{
+    display:inline-block; padding:1px 6px; border-radius:999px;
+    font-size:10px; font-weight:700; letter-spacing:.06em; text-transform:uppercase;
+    margin-left:6px; vertical-align:middle;
+  }
+  .tip .tip-kind.ours{color:var(--accent); border:1px solid var(--accent)}
+  .tip .tip-kind.oss{color:var(--danger); border:1px solid var(--danger)}
+  .tip .tip-kind.obs{color:var(--warn); border:1px solid var(--warn)}
+  .tip .tip-kind.evt{color:var(--evt); border:1px solid var(--evt)}
+  .tip .tip-kind.metrics{color:var(--ok); border:1px solid var(--ok)}
+  .tip .tip-body{color:var(--muted); font-size:12px}
+  .tip .tip-link{
+    display:block; margin-top:6px; font-size:11px;
+    color:var(--accent); text-decoration:none;
+  }
+  .tip code{font:11px ui-monospace,Menlo,monospace; background:var(--panel-2);
+            border:1px solid var(--border); border-radius:3px; padding:0 4px}
+
+  /* =============================================================
+     Flier slide — single-page poster: huge logo + product gallery.
+     Designed to look intentional on screen and print legibly if
+     exported to PDF (which is why we cap widths and avoid 100vh).
+     ============================================================= */
+  .flier-page{
+    flex:1; min-height:0;
+    display:flex; flex-direction:column; gap:18px;
+    padding:8px 4px;
+  }
+  .flier-hero{
+    display:flex; flex-direction:column; align-items:center;
+    text-align:center; gap:10px;
+    padding:8px 0 4px;
+  }
+  .flier-hero .flier-logo{
+    /* Big rendering of truckLogoSVG — JS injects an SVG sized via the
+       inline `height` attr. We scale through a wrapper to keep the
+       aspect ratio crisp and centred. */
+    display:flex; justify-content:center;
+    color:var(--text);
+  }
+  .flier-name{
+    font-size:48px; font-weight:800; letter-spacing:2.4px;
+    margin:0; line-height:1;
+  }
+  .flier-tagline{
+    margin:0; color:var(--muted); font-size:15px; max-width:780px;
+  }
+  .flier-name-row{
+    display:flex; align-items:baseline; gap:14px; flex-wrap:wrap;
+    justify-content:center;
+  }
+  .flier-name-row .badge{
+    font-size:11px; font-weight:700; letter-spacing:1.4px;
+    text-transform:uppercase; color:var(--accent);
+    border:1px solid var(--accent); border-radius:999px;
+    padding:3px 10px;
+  }
+
+  .flier-grid{
+    flex:1; min-height:0;
+    display:grid; gap:14px;
+    grid-template-columns:repeat(3, minmax(0, 1fr));
+    grid-template-rows:repeat(2, 1fr);
+  }
+  .flier-card{
+    background:var(--panel); border:1px solid var(--border);
+    border-radius:var(--radius);
+    padding:14px 14px 12px;
+    display:flex; flex-direction:column; align-items:center;
+    gap:8px;
+    min-height:0;
+  }
+  .flier-card .device{
+    flex:1; min-height:0;
+    width:100%; display:flex; align-items:center; justify-content:center;
+  }
+  .flier-card .device picture{display:contents}
+  .flier-card .device svg,
+  .flier-card .device img{
+    width:100%; height:100%; max-height:240px;
+    object-fit:contain;
+    border-radius:4px;
+    /* Subtle border + shadow so a light screenshot doesn't get lost
+       against the panel background. */
+    background:var(--panel-2);
+    box-shadow:0 1px 3px rgba(0,0,0,0.28);
+  }
+  .flier-card .cap{
+    display:flex; align-items:center; gap:8px; flex-wrap:wrap;
+    justify-content:center;
+  }
+  .flier-card .cap .ttl{font-weight:600; font-size:14px}
+  .flier-card .cap .sub{font-size:11px; color:var(--muted)}
+  .flier-card .cap .chip{
+    font-size:10px; font-weight:600; letter-spacing:.4px;
+    text-transform:uppercase;
+    border:1px solid var(--border); border-radius:999px;
+    padding:1px 7px; color:var(--muted);
+  }
+
+  .flier-footer{
+    display:flex; justify-content:space-between; align-items:center;
+    gap:12px; color:var(--muted); font-size:12px;
+    border-top:1px solid var(--border); padding-top:10px;
+  }
+  .flier-footer code{
+    font:12px ui-monospace,Menlo,monospace; color:var(--text);
+    background:var(--panel-2); border:1px solid var(--border);
+    border-radius:3px; padding:1px 6px;
+  }
+
+  /* ---- Accessibility: honour the OS "reduce motion" setting. Neutralises
+         the always-on CSS animations (slide fade, the pulsing logo) so the
+         deck is comfortable on judder-prone projectors and for viewers who
+         need motion off. The scenario simulator's particles are opt-in
+         (Play button), so they stay available. ---- */
+  @media (prefers-reduced-motion: reduce){
+    *, *::before, *::after{
+      animation-duration:.001ms !important;
+      animation-iteration-count:1 !important;
+      transition-duration:.001ms !important;
+      scroll-behavior:auto !important;
+    }
+  }
+
+  /* ---- Print / PDF export: ⌘P → "Save as PDF" yields the whole deck, one
+         slide per page, instead of only the on-screen slide. Drops the
+         interactive chrome and preserves the themed colours in the PDF. ---- */
+  @media print{
+    @page{ size: landscape; margin: 10mm; }
+    html, body{ height:auto; overflow:visible; }
+    .deck{ position:static; width:auto; height:auto; overflow:visible; }
+    .slide{
+      display:flex !important; position:static; inset:auto;
+      page-break-after:always; break-after:page;
+      padding:18px 24px; animation:none;
+    }
+    .slide:last-of-type{ page-break-after:auto; break-after:auto; }
+    /* Interactive controls don't belong in a static handout. */
+    .footer, .theme-picker, .controls, .sound-toggle{ display:none !important; }
+    /* Keep the brand palette/backgrounds in the exported PDF. */
+    *{ -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+  }
+</style>
+</head>
+<body>
+<div class="deck" id="deck">
+
+  <!-- ============== SLIDE 1: FLIER ============== -->
+  <!-- Print-style poster: oversize brand mark, product gallery showing
+       every surface (admin web, customer web, Flutter driver,
+       Flutter customer, live map). The screenshots come from
+       presentation_assets/. -->
+  <section class="slide active" data-title="Flier">
+    <div class="flier-page">
+      <div class="flier-hero">
+        <div class="flier-logo" id="flierLogo"></div>
+        <div class="flier-name-row">
+          <h1 class="flier-name">TRUCK WORK</h1>
+          <span class="badge">v0.1.0 · Apache-2.0</span>
+        </div>
+        <p class="flier-tagline">
+          Open-source dispatch, ticketing, GPS tracking, invoicing &amp; payouts —
+          one platform across web, mobile, and the road.
+        </p>
+      </div>
+
+      <div class="flier-grid">
+
+        <!-- 1) Admin web: jobs page -->
+        <div class="flier-card">
+          <div class="device" aria-label="Admin web screenshot">
+            <img src="presentation_assets/admin_web.png" alt="Admin web — Jobs page (real screenshot)" loading="lazy"/>
+          </div>
+          <div class="cap">
+            <span class="ttl">Admin Web</span>
+            <span class="sub">React + Vite · :5173</span>
+            <span class="chip">Operations</span>
+          </div>
+        </div>
+
+        <!-- 2) Driver app on Android (Peter) -->
+        <div class="flier-card">
+          <div class="device" aria-label="Driver app screenshot, Android">
+            <img src="presentation_assets/driver_android.png" alt="Driver app on an Android emulator: Peter's job at the pickup with trip progress" loading="lazy"/>
+          </div>
+          <div class="cap">
+            <span class="ttl">Driver app · Android</span>
+            <span class="sub">Flutter · Peter, emulator</span>
+            <span class="chip">At pickup</span>
+          </div>
+        </div>
+
+        <!-- 3) Customer web: job list -->
+        <div class="flier-card">
+          <div class="device" aria-label="Customer web screenshot">
+            <img src="presentation_assets/customer_web.png" alt="Customer web — My Jobs (real screenshot)" loading="lazy"/>
+          </div>
+          <div class="cap">
+            <span class="ttl">Customer Web</span>
+            <span class="sub">React + Vite · :5175</span>
+            <span class="chip">Customers</span>
+          </div>
+        </div>
+
+        <!-- 4) Driver app on iPhone (Bob): job list -->
+        <div class="flier-card">
+          <div class="device" aria-label="Driver app screenshot, iPhone">
+            <img src="presentation_assets/driver_ios.png" alt="Driver app on an iPhone simulator: Bob's offered, active and completed jobs" loading="lazy"/>
+          </div>
+          <div class="cap">
+            <span class="ttl">Driver app · iOS</span>
+            <span class="sub">Flutter · Bob, simulator</span>
+            <span class="chip">Job list</span>
+          </div>
+        </div>
+
+        <!-- 5) Customer app on Android (Carol): live position -->
+        <div class="flier-card">
+          <div class="device" aria-label="Customer app screenshot, Android">
+            <img src="presentation_assets/customer_android.png" alt="Customer app on an Android emulator: Carol's job with the truck on a map" loading="lazy"/>
+          </div>
+          <div class="cap">
+            <span class="ttl">Customer app</span>
+            <span class="sub">Flutter · Carol, emulator</span>
+            <span class="chip">Live position</span>
+          </div>
+        </div>
+
+        <!-- 6) Admin live map -->
+        <div class="flier-card">
+          <div class="device" aria-label="Admin live map, sped-up recording">
+            <picture>
+              <source media="(prefers-reduced-motion: reduce)" srcset="presentation_assets/admin_livemap.png">
+              <img src="presentation_assets/livemap_demo.gif" alt="Sped-up recording of the admin live map with three trucks moving towards their dropoffs" loading="lazy"/>
+            </picture>
+          </div>
+          <div class="cap">
+            <span class="ttl">Live map</span>
+            <span class="sub">MapLibre GL + OpenFreeMap · sped up</span>
+            <span class="chip">GPS tracking</span>
+          </div>
+        </div>
+
+      </div>
+
+      <div class="flier-footer">
+        <span>
+          <b>Powered by</b>
+          Go · Flutter · React · NATS JetStream · PostgreSQL · MinIO · Keycloak ·
+          Prometheus · Loki · Tempo · Grafana
+        </span>
+        <span class="muted">
+          <code>github.com/tobiasworkstech/truck_work</code> · Apache-2.0
+        </span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============== SLIDE 2: OVERVIEW ============== -->
+  <section class="slide" data-title="Overview" data-subtitle="Open-source dispatch, ticketing & invoicing for trucking ops">
+    <div class="slide-head">
+      <div class="brand"></div>
+      <div class="grow">
+        <div class="crumbs">Truck Work · Overview</div>
+        <h1>Open-source dispatch, ticketing & invoicing for trucking ops</h1>
+      </div>
+      <div class="theme-picker" role="radiogroup" aria-label="Appearance">
+        <button class="theme-opt" data-theme-set="light"  title="Light"><span aria-hidden="true">☀️</span><span class="lbl">Light</span></button>
+        <button class="theme-opt" data-theme-set="dark"   title="Dark (VS Code)"><span aria-hidden="true">🌙</span><span class="lbl">Dark</span></button>
+        <button class="theme-opt" data-theme-set="system" title="Follow system"><span aria-hidden="true">🖥️</span><span class="lbl">System</span></button>
+      </div>
+    </div>
+    <div class="grid cols-3" style="flex:1; min-height:0">
+      <div class="card ours">
+        <h3>What it is</h3>
+        <p class="muted" style="margin:6px 0 8px">An end-to-end platform connecting dispatchers, drivers and customers around the lifecycle of a job — from creation, assignment, GPS tracking and on-site ticketing, through invoicing and payout.</p>
+        <ul>
+          <li>Microservices in <b>Go</b>, async over <b>NATS JetStream</b></li>
+          <li><b>React + Vite</b> SPAs (admin desktop, customer portal)</li>
+          <li><b>Flutter</b> native driver app (iOS + Android) + customer app (Melos workspace) — the legacy web driver SPA was retired</li>
+          <li><b>MapLibre GL</b> live map on OpenStreetMap data (flutter_map in the customer app)</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h3>Qualities</h3>
+        <ul>
+          <li><b>Bounded contexts</b> — one DB module per service, three-layer split (Repo / Service / Handler)</li>
+          <li><b>Event-driven</b> — CloudEvents-style envelope on JetStream (<span class="pill">jobs.*</span> <span class="pill">tickets.*</span> <span class="pill">tracking.*</span>)</li>
+          <li><b>Idempotent consumers</b> — durable named JetStream consumers, dedupe via DB constraints</li>
+          <li><b>Forward-only migrations</b> embedded per service</li>
+          <li><b>Fail-closed auth</b> — Keycloak OIDC; a service exits if discovery keeps failing at boot</li>
+          <li><b>Server-side scoping</b> — driver JWT rewrites <code>driver_id</code> filter to <code>claims.sub</code></li>
+          <li><b>Concurrency-safe transitions</b> — <code>SELECT … FOR UPDATE</code> on status changes</li>
+          <li><b>Photos never in Postgres</b> — stored in MinIO and streamed through ticket-svc after an access check</li>
+          <li><b>First-class observability</b> — Prometheus metrics (<code>truckwork_*</code>), Vector→Loki logs, OpenTelemetry traces via the otel-collector to Grafana Tempo, plus a read-only Postgres datasource for business KPIs — all unified in a single Grafana home dashboard</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h3>Stack at a glance</h3>
+        <div style="display:flex;flex-direction:column;gap:10px;margin-top:6px">
+          <div>
+            <div class="muted" style="margin-bottom:4px"><span class="swatch ours"></span>Microservices &amp; clients</div>
+            <div><span class="pill ours">dispatch-svc</span><span class="pill ours">ticket-svc</span><span class="pill ours">tracking-svc</span><span class="pill ours">truck-svc</span><span class="pill ours">invoice-svc</span><span class="pill ours">payout-svc</span><span class="pill ours">notification-svc</span><span class="pill ours">admin web</span><span class="pill ours">customer web</span><span class="pill ours">Flutter driver app</span><span class="pill ours">Flutter customer app</span><span class="pill ours">pkg/* libs</span></div>
+          </div>
+          <div>
+            <div class="muted" style="margin-bottom:4px"><span class="swatch oss"></span>Infra platform</div>
+            <div><span class="pill oss">PostgreSQL/PostGIS</span><span class="pill oss">NATS JetStream</span><span class="pill oss">MinIO (S3)</span><span class="pill oss">Keycloak</span><span class="pill oss">MapLibre GL</span><span class="pill oss">OpenStreetMap</span></div>
+          </div>
+          <div>
+            <div class="muted" style="margin-bottom:4px"><span class="swatch obs"></span>Observability</div>
+            <div><span class="pill obs">Prometheus</span><span class="pill obs">Loki</span><span class="pill obs">Grafana</span><span class="pill obs">Vector</span><span class="pill obs">OpenTelemetry</span><span class="pill obs">Tempo</span><span class="pill obs">Postgres (RO)</span></div>
+          </div>
+        </div>
+        <h3 style="margin-top:14px">Status</h3>
+        <p class="muted" style="margin:6px 0">Version 0.1.0 is a development stack: seven Go services, the <b>api-gateway</b>, two web apps and two Flutter apps, with a transactional outbox, audit log, pagination, geofence events, email and SMS providers, tests and CI. Run only locally, on simulators and emulators. Not built yet: push notifications, automatic pricing and a production deployment.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============== SLIDE 3: ARCHITECTURE (DRAGGABLE) ============== -->
+  <section class="slide" data-title="Architecture">
+    <div class="slide-head">
+      <div class="brand"></div>
+      <div class="grow">
+        <div class="crumbs">System Architecture</div>
+        <h1>Drag the map or any box — three groups by ownership</h1>
+      </div>
+    </div>
+    <div class="diagram-wrap">
+      <div class="legend">
+        <span><span class="swatch ours"></span><b>Microservices</b> — built in this repo</span>
+        <span><span class="swatch oss"></span><b>Infra platform</b> — open-source data plane</span>
+        <span><span class="swatch obs"></span><b>Observability</b> — metrics, logs, dashboards</span>
+        <span class="muted" style="margin-left:auto">solid = sync HTTP/SQL · purple dashed = NATS event · green dotted = metrics/logs</span>
+      </div>
+      <div class="toolbar">
+        <button class="icon-btn" id="zoomOut" type="button" aria-label="Zoom out" title="Zoom out">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg>
+        </button>
+        <button class="icon-btn" id="zoomIn" type="button" aria-label="Zoom in" title="Zoom in">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
+        </button>
+        <button class="icon-btn" id="resetLayout"
+                type="button"
+                aria-label="Reset diagram position, zoom and layout"
+                title="Reset diagram position, zoom and layout">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+               aria-hidden="true">
+            <path d="M3 12a9 9 0 0 1 15.5-6.4L21 8"/>
+            <path d="M21 3v5h-5"/>
+            <path d="M21 12a9 9 0 0 1-15.5 6.4L3 16"/>
+            <path d="M3 21v-5h5"/>
+          </svg>
+        </button>
+      </div>
+      <svg id="arch" class="diagram-svg" viewBox="0 0 1600 660" preserveAspectRatio="xMidYMid meet">
+        <defs>
+          <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+            <path d="M0,0 L10,5 L0,10 Z" fill="#94a3b8"/>
+          </marker>
+          <marker id="arr-evt" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+            <path d="M0,0 L10,5 L0,10 Z" fill="#a78bfa"/>
+          </marker>
+          <marker id="arr-obs" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+            <path d="M0,0 L10,5 L0,10 Z" fill="#22c55e"/>
+          </marker>
+          <linearGradient id="g-ours" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#0369a1"/>
+          </linearGradient>
+          <linearGradient id="g-oss" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#ef4444"/><stop offset="1" stop-color="#991b1b"/>
+          </linearGradient>
+          <linearGradient id="g-obs" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#fbbf24"/><stop offset="1" stop-color="#b45309"/>
+          </linearGradient>
+        </defs>
+        <g id="viewport">
+        <g id="groups"></g>
+        <g id="edges"></g>
+        <g id="nodes"></g>
+        </g>
+      </svg>
+      <div id="tip" class="tip"></div>
+    </div>
+  </section>
+
+  <!-- ============== SLIDE 4: ADMIN ============== -->
+  <section class="slide" data-title="Admin">
+    <div class="slide-head">
+      <div class="brand"></div>
+      <div class="grow">
+        <div class="crumbs">Persona · Admin / Dispatcher</div>
+        <h1>Operations control surface</h1>
+      </div>
+    </div>
+    <div class="persona-hero">
+      <div class="avatar" data-persona="admin"></div>
+      <div>
+        <h3>Operations control surface</h3>
+        <p class="muted" style="margin:4px 0">React + Vite SPA at <code>web/admin</code>. Talks to the services through the api-gateway. Uses MapLibre GL for the live map.</p>
+        <div style="margin-top:6px"><span class="pill ours">web/admin</span> <span class="pill ours">dispatch-svc</span> <span class="pill ours">ticket-svc</span> <span class="pill ours">truck-svc</span> <span class="pill ours">invoice-svc</span> <span class="pill ours">tracking-svc</span> <span class="pill oss">MapLibre GL</span> <span class="pill oss">OpenFreeMap</span> <span class="pill oss">Keycloak</span></div>
+      </div>
+    </div>
+    <div class="features">
+      <div class="feature"><b>Job board</b><span class="muted">Create, assign, monitor jobs — each row shows its <b>invoice + payout status</b> joined live on <code>job_id</code>. Status transitions guarded by <code>SELECT FOR UPDATE</code> and owner-only for drivers.</span></div>
+      <div class="feature"><b>Customers & drivers CRUD</b><span class="muted">Owned by dispatch-svc. Server-side authorization on every route.</span></div>
+      <div class="feature"><b>Live truck map</b><span class="muted">MapLibre GL with OpenFreeMap tiles, live positions from tracking-svc.</span></div>
+      <div class="feature"><b>Ticket review</b><span class="muted">Photos streamed through ticket-svc after an access check; the bucket is never public.</span></div>
+      <div class="feature"><b>Truck inventory</b><span class="muted">Fleet status behind a real FSM (<code>available · in_use · maintenance · retired</code>, row-locked, retired terminal).</span></div>
+      <div class="feature"><b>Invoices</b><span class="muted">A completed job drafts a $0 invoice; an admin sets the amount. PDF and CSV export.</span></div>
+      <div class="feature"><b>Dashboards</b><span class="muted">Seven Grafana dashboards (Unified, Business, Customer, Driver, HTTP, NATS, Traces) over four datasources: Prometheus, Loki, Tempo and a read-only Postgres role. The optional, proprietary <code>grafana-assistant-app</code> adds a chat panel.</span></div>
+      <div class="feature"><b>RBAC</b><span class="muted">Keycloak roles <code>admin</code>, <code>dispatcher</code>. JWT validated by every service.</span></div>
+      <div class="feature"><b>One gateway</b><span class="muted">Web and mobile apps call the api-gateway, which limits origins and request rates.</span></div>
+    </div>
+  </section>
+
+  <!-- ============== SLIDE 5: DRIVER ============== -->
+  <section class="slide" data-title="Driver">
+    <div class="slide-head">
+      <div class="brand"></div>
+      <div class="grow">
+        <div class="crumbs">Persona · Driver</div>
+        <h1>Mobile-first job execution</h1>
+      </div>
+    </div>
+    <div class="persona-hero">
+      <div class="avatar" data-persona="driver"></div>
+      <div>
+        <h3>Mobile-first job execution</h3>
+        <p class="muted" style="margin:4px 0">A native <b>Flutter app</b> in <code>mobile/apps/driver</code> runs on iOS (Bob/Joe) and Android (Peter). Drivers only ever see their own jobs because dispatch-svc rewrites <code>driver_id</code> to <code>claims.sub</code> server-side. The legacy <code>web/driver</code> React SPA was retired in favour of mobile-only.</p>
+        <div style="margin-top:6px"><span class="pill ours">mobile/apps/driver (Flutter)</span> <span class="pill ours">dispatch-svc</span> <span class="pill ours">ticket-svc</span> <span class="pill ours">tracking-svc</span> <span class="pill ours">notification-svc</span></div>
+      </div>
+    </div>
+    <div class="features">
+      <div class="feature"><b>Inbox</b><span class="muted">Sees only own jobs — never trust client-side filtering.</span></div>
+      <div class="feature"><b>Accept / Reject</b><span class="muted"><code>/jobs/{id}/accept</code> and <code>/reject</code> answer an offer; later steps use <code>/status</code>.</span></div>
+      <div class="feature"><b>GPS streaming</b><span class="muted">POSTs to <code>tracking-svc /tracking/ping</code>; <code>simulate_tracking.sh</code> can drive it locally.</span></div>
+      <div class="feature"><b>On-site ticket capture</b><span class="muted">Photos and notes. ticket-svc stores photos in MinIO and keeps the keys in <code>photo_keys TEXT[]</code>.</span></div>
+      <div class="feature"><b>Auto-created tickets</b><span class="muted">ticket-svc consumes <code>jobs.assigned</code> and pre-creates the ticket — UNIQUE(job_id) for idempotency.</span></div>
+      <div class="feature"><b>Native camera & GPS</b><span class="muted">The Flutter app uses <code>image_picker</code> for the rear camera and <code>geolocator</code> for foreground GPS streaming; tracked positions land at <code>tracking-svc /tracking/ping</code>.</span></div>
+      <div class="feature"><b>Notes mid-trip</b><span class="muted">New <code>PATCH /tickets/{id}</code> lets the driver checkpoint notes without closing the ticket; survives the eventual <code>/complete</code> via Postgres <code>COALESCE</code>.</span></div>
+      <div class="feature"><b>Notifications</b><span class="muted">Payout-paid message by email or SMS (Twilio; logged in development). Push is not built yet.</span></div>
+      <div class="feature"><b>Token sign-in</b><span class="muted">Dev-login shortcut + OIDC PKCE via <code>flutter_appauth</code>.</span></div>
+    </div>
+  </section>
+
+  <!-- ============== SLIDE 6: CUSTOMER ============== -->
+  <section class="slide" data-title="Customer">
+    <div class="slide-head">
+      <div class="brand"></div>
+      <div class="grow">
+        <div class="crumbs">Persona · Customer</div>
+        <h1>Self-service portal</h1>
+      </div>
+    </div>
+    <div class="persona-hero">
+      <div class="avatar" data-persona="customer"></div>
+      <div>
+        <h3>Self-service portal</h3>
+        <p class="muted" style="margin:4px 0">Web SPA at <code>web/customer</code> and a Flutter app at <code>mobile/apps/customer</code>. One place to follow your jobs, see photos and get invoices.</p>
+        <div style="margin-top:6px"><span class="pill ours">web/customer</span> <span class="pill ours">mobile/apps/customer (Flutter)</span> <span class="pill ours">dispatch-svc</span> <span class="pill ours">invoice-svc</span> <span class="pill ours">tracking-svc</span></div>
+      </div>
+    </div>
+    <div class="features">
+      <div class="feature"><b>My jobs</b><span class="muted">Status, pickup, dropoff and schedule of each job.</span></div>
+      <div class="feature"><b>Live position</b><span class="muted">The customer app follows the truck on a flutter_map map with OpenStreetMap tiles.</span></div>
+      <div class="feature"><b>Ticket photos</b><span class="muted">The app shows the delivery photos, streamed through ticket-svc.</span></div>
+      <div class="feature"><b>Invoices</b><span class="muted">List and PDF download once an amount is set.</span></div>
+      <div class="feature"><b>No online payment</b><span class="muted">Payments are not recorded or collected.</span></div>
+      <div class="feature"><b>Notifications</b><span class="muted">Job and invoice messages by email or SMS; locally email lands in Mailpit (<code>:8025</code>).</span></div>
+      <div class="feature"><b>Customer-scoped auth</b><span class="muted">Keycloak role <code>customer</code>; backend filters by <code>customer_id</code>.</span></div>
+      <div class="feature"><b>Multi-platform</b><span class="muted">Same backend powers web SPA and Flutter client.</span></div>
+      <div class="feature"><b>Privacy-aware logging</b><span class="muted">No PII in logs; never log raw JWTs or ticket bodies.</span></div>
+    </div>
+  </section>
+
+  <!-- ============== SLIDE 7: CAST ============== -->
+  <section class="slide" data-title="Cast">
+    <div class="slide-head">
+      <div class="brand"></div>
+      <div class="grow">
+        <div class="crumbs">Canonical seed · Personas & devices</div>
+        <h1>Alice · Bob · Joe · Peter · Carol — the dev-stack cast</h1>
+      </div>
+    </div>
+    <p class="muted" style="margin:0">
+      The five seed identities below ship with fixed UUIDs in
+      <code>deploy/keycloak/realm-export.json</code> and the matching DB rows
+      seeded by <code>rebuild.sh</code>. JWT <code>sub</code> claims line up with the
+      DB rows whether <code>AUTH_ENABLED</code> is on or off — driver scoping,
+      ticket photos and invoice ownership all rely on this 1:1 mapping.
+    </p>
+    <div class="grid cols-2" style="flex:1; min-height:0">
+      <div class="card ours">
+        <h3>Alice <span class="pill ours">admin + dispatcher</span></h3>
+        <ul>
+          <li>Device · <b>Web admin</b> at <code>http://localhost:5173</code></li>
+          <li>UUID · <code>44444444-4444-4444-4444-444444444444</code></li>
+          <li>Password · <code>alice</code></li>
+          <li>Sees · every job, every customer, the live truck map, all tickets and invoices.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h3>Carol <span class="pill" style="color:var(--evt);border-color:var(--evt)">customer</span></h3>
+        <ul>
+          <li>Device · <b>Customer app on Android emulator</b> (Pixel 8 AVD)</li>
+          <li>UUID · <code>11111111-1111-1111-1111-111111111111</code></li>
+          <li>Password · <code>carol</code></li>
+          <li>Owns · Acme Construction. Requests pickups, watches ETA, pays invoices.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h3>Bob <span class="pill" style="color:var(--ok);border-color:var(--ok)">driver</span></h3>
+        <ul>
+          <li>Device · <b>Driver app on iPhone simulator</b> (iPhone 17)</li>
+          <li>UUID · <code>22222222-2222-2222-2222-222222222222</code></li>
+          <li>Password · <code>bob</code></li>
+          <li>Drives · <b>truck1 · Volvo VNL 860</b> @ North Yard.</li>
+          <li>Server rewrites <code>driver_id</code> to <code>claims.sub</code> — he only ever sees his own jobs.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h3>Joe <span class="pill" style="color:var(--ok);border-color:var(--ok)">driver</span></h3>
+        <ul>
+          <li>Device · <b>Driver app on iPhone 17 Pro simulator</b></li>
+          <li>UUID · <code>55555555-5555-5555-5555-555555555555</code></li>
+          <li>Password · <code>joe</code></li>
+          <li>Drives · <b>truck2 · Peterbilt 579</b> @ South Yard.</li>
+          <li>Exists so the cross-tenant scoping scenario has a real "other driver" to deny.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h3>Peter <span class="pill" style="color:var(--ok);border-color:var(--ok)">driver</span></h3>
+        <ul>
+          <li>Device · <b>Driver app on pixel_7 Android emulator</b> (auto-created from the installed system image)</li>
+          <li>UUID · <code>77777777-7777-7777-7777-777777777777</code></li>
+          <li>Password · <code>peter</code></li>
+          <li>Drives · <b>truck3 · Kenworth T680</b> @ Central Yard.</li>
+          <li>Proves the Flutter driver app works on Android, not just iOS.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="muted" style="font-size:12px">
+      Bootstrap with <code>./rebuild.sh</code> (auth-on is the default) — the script imports the realm,
+      waits for service migrations, then UPSERTs every row above. Re-running is idempotent.
+    </div>
+  </section>
+
+  <!-- ============== SLIDE 8: NOTIFICATIONS ============== -->
+  <section class="slide" data-title="Notifications">
+    <div class="slide-head">
+      <div class="brand"></div>
+      <div class="grow">
+        <div class="crumbs">Pipeline · SMS &amp; email</div>
+        <h1>How a domain event becomes a text or an email</h1>
+      </div>
+    </div>
+    <p class="muted" style="margin:0">
+      No service ever sends a message inline with a request. Every notification starts as a
+      <b>domain event</b> committed atomically with its data write, and the pipeline downstream is
+      at-least-once with storage-level dedupe — so a broker blip can delay a message but never lose
+      or double-send one.
+    </p>
+    <div class="grid cols-3 fit-cards" style="flex:1; min-height:0; margin-top:14px">
+      <div class="card ours">
+        <h3>The pipeline, step by step</h3>
+        <ol style="margin:6px 0; padding-left:20px">
+          <li><b>Event, atomically.</b> The producing service (dispatch / invoice / payout) writes the CloudEvents envelope into its <b>outbox table inside the same transaction</b> as the data row — <code>payouts.paid</code> commits with the status flip or not at all.</li>
+          <li><b>Drainer → JetStream.</b> A background drainer publishes outbox rows to NATS with exponential backoff; transient broker failures retry, nothing drops.</li>
+          <li><b>Durable consumer.</b> notification-svc subscribes with explicit acks and maps event → channel + recipient + copy:<br>
+            <code>jobs.created</code> → SMS to the <b>customer</b> · <code>invoices.created</code> → email to the <b>customer</b> · <code>payouts.paid</code> → SMS to the <b>driver</b>.</li>
+          <li><b>Contacts resolution.</b> The event only carries a user <code>sub</code>; <code>HTTPContacts</code> calls dispatch-svc <code>GET /internal/contacts/{sub}</code> (constant-time static-bearer guard; user JWTs read 404) to turn it into a phone or email from <code>contact_info</code> — written by onboarding, dev personas seeded.</li>
+          <li><b>Router → provider.</b> The per-channel provider does the actual send (right column).</li>
+          <li><b>Audit + dedupe.</b> A <code>notification_log</code> row records the delivery; partial <code>UNIQUE (event_id, channel)</code> makes JetStream redeliveries no-ops.</li>
+        </ol>
+      </div>
+      <div class="card ours">
+        <h3>Email — SMTP · SMS — Twilio</h3>
+        <ul style="margin:6px 0; padding-left:18px">
+          <li><b>Email</b> is one RFC-822 message over plain SMTP. Locally <code>SMTP_ADDR=mailpit:1025</code> targets the <b>Mailpit</b> container — delivery is <i>real</i>, every message lands in the web inbox at <code>localhost:8025</code>, and nothing leaves the machine. Production points the same provider at a real relay (SMTP authentication is not supported yet).</li>
+          <li><b>SMS</b> is a basic-auth'd POST to Twilio's <code>Messages.json</code> (<code>TWILIO_ACCOUNT_SID / AUTH_TOKEN / FROM</code>). <code>TWILIO_BASE_URL</code> is a deliberate seam: unit tests and local stacks point it at an <code>httptest</code> fake and inspect the exact request — Twilio's free test credentials cover the real API shape without sending or billing.</li>
+          <li><b>Status semantics (both):</b> 2xx = delivered · <b>4xx = terminal</b> — caller fault (bad number, no email on file), logged and dropped so JetStream never redelivery-loops · <b>5xx / network = Nak</b> — JetStream redelivers after 30 s until the provider heals.</li>
+          <li><b>No creds → Log provider.</b> Each channel independently falls back to a structured log line, so a bare <code>make up</code> stays fully self-contained.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>See it run locally 🔬</h3>
+        <ul style="margin:6px 0; padding-left:18px">
+          <li><b>Email:</b> complete any job (driver app or curl). The invoice auto-drafts, <code>invoices.created</code> fires, and <i>"New invoice generated"</i> appears in the Mailpit inbox at <code>localhost:8025</code> addressed to <code>carol@truckwork.local</code>.</li>
+          <li><b>SMS:</b> set an amount and mark the payout paid in the admin UI. Watch <code>docker compose logs -f notification-svc</code>: the pipeline resolves Bob's sub to his seeded phone and the SMS provider fires —<br><code>channel=sms to=+15550100002 subject="Payout processed"</code>.</li>
+          <li><b>Degrade, never die:</b> if the contact lookup fails or no phone is on file, the consumer logs a warning and falls back to the user sub — delivery degrades, the event stream keeps flowing.</li>
+          <li><b>Push:</b> not working yet. The apps register no device tokens and the provider uses a retired API.</li>
+        </ul>
+        <div class="muted" style="font-size:12px; margin-top:8px">
+          Env reference — email: <code>SMTP_ADDR</code>, <code>SMTP_FROM</code> · SMS: <code>TWILIO_BASE_URL</code>, <code>TWILIO_ACCOUNT_SID</code>, <code>TWILIO_AUTH_TOKEN</code>, <code>TWILIO_FROM</code> · push: <code>FCM_BASE_URL</code>, <code>FCM_SERVER_KEY</code> · contacts: <code>CONTACTS_URL</code>, <code>INTERNAL_API_TOKEN</code>.
+        </div>
+      </div>
+    </div>
+    <div class="muted" style="font-size:12px; margin-top:6px">
+      Flow: <code>domain tx ➜ outbox ➜ drainer ➜ JetStream ➜ durable consumer ➜ contacts (sub → address) ➜ provider (SMTP · Twilio · FCM) ➜ notification_log</code> — proven live: payout paid ➜ SMS line for <code>+1555…0002</code> (Bob) · job completed ➜ invoice email in Mailpit (Carol).
+    </div>
+  </section>
+
+  <!-- ============== SLIDE 9: SECURITY ============== -->
+  <section class="slide" data-title="Security">
+    <div class="slide-head">
+      <div class="brand"></div>
+      <div class="grow">
+        <div class="crumbs">Posture · Security baseline</div>
+        <h1>What's locked down · what's open by design · what's next</h1>
+      </div>
+    </div>
+    <p class="muted" style="margin:0">
+      What the development stack does today. It has not had an independent audit.
+      Open items are in <code>FR.md</code>; report problems as described in <code>SECURITY.md</code>.
+    </p>
+    <div class="grid cols-3 fit-cards" style="flex:1; min-height:0; margin-top:14px">
+      <div class="card ours">
+        <h3>In place</h3>
+        <ul style="margin:6px 0; padding-left:18px">
+          <li><b>Web sign-in</b> — OpenID Connect with PKCE; the token stays in an encrypted HttpOnly cookie.</li>
+          <li><b>Every service</b> verifies the token and checks role and ownership itself.</li>
+          <li><b>Fail-closed start</b> — auth off or dev login with auth on needs an explicit insecure switch.</li>
+          <li><b>Gateway limits</b> — 50 requests per second per client, 25 MB bodies, origin allow-list, security headers, optional TLS.</li>
+          <li><b>Cross-site requests</b> — writes with the session cookie, and sign-out, need an allowed origin.</li>
+          <li><b>Photos</b> — private bucket, type checked on upload, served only to callers who may see the ticket.</li>
+          <li><b>Audit log</b> written in the same transaction as the change.</li>
+          <li><b>Containers</b> run as non-root; ports are published on <code>127.0.0.1</code> only.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Development defaults ⚙️</h3>
+        <ul style="margin:6px 0; padding-left:18px">
+          <li>Published default passwords for the local services.</li>
+          <li>Sign-in is off with plain <code>make up</code>; <code>rebuild.sh</code> turns it on together with dev login.</li>
+          <li>Dev login is off by default.</li>
+          <li>Plain HTTP and <code>sslmode=disable</code> inside the local network.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Not yet</h3>
+        <ul style="margin:6px 0; padding-left:18px">
+          <li>A production deployment definition and hardening guide.</li>
+          <li>An independent security audit.</li>
+          <li>The open items listed in <code>FR.md</code>.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============== SLIDE 9: SCENARIOS ============== -->
+  <section class="slide" data-title="Scenarios">
+    <div class="slide-head">
+      <div class="brand"></div>
+      <div class="grow">
+        <div class="crumbs">End-to-end · Scenario simulation</div>
+        <h1>Pick a flow — particles trace each event across services</h1>
+      </div>
+    </div>
+    <div class="scn">
+      <div class="lane">
+        <div class="card" style="padding:8px 10px">
+          <div class="scn-picker" id="scnPicker"></div>
+        </div>
+        <div class="timeline" id="timeline" style="margin-top:10px"></div>
+        <div class="controls">
+          <button class="btn" id="scnRestart">⟲ Restart</button>
+          <button class="btn primary" id="scnPlay">▶ Play</button>
+          <button class="btn" id="scnStep">⏭ Step</button>
+          <button class="btn ghost" id="scnSpeed">Speed: 1×</button>
+        </div>
+      </div>
+      <div class="lane">
+        <div class="card" style="padding:8px 10px">
+          <div class="muted" style="font-size:12px">Live system view — particles trace each event across services.</div>
+        </div>
+        <div class="stage" id="stage" style="margin-top:10px"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============== FOOTER ============== -->
+  <div class="footer">
+    <button class="btn" id="prev">◀ Prev</button>
+    <button class="btn" id="next">Next ▶</button>
+    <div class="dots" id="dots"></div>
+    <div class="spacer"></div>
+    <button class="sound-toggle" id="soundToggle" aria-pressed="false" title="Toggle scenario sounds">
+      <span class="ico" id="soundIco">🔇</span><span id="soundLbl">Sound off</span>
+    </button>
+    <div class="index" id="idx"></div>
+    <div class="muted" style="margin-left:14px">
+      <span class="kbd">←</span> <span class="kbd">→</span> · <span class="kbd">F</span> fullscreen · <span class="kbd">M</span> mute
+    </div>
+  </div>
+</div>
+
+<script>
+/* ====== Brand: inline truck logo (kept in sync with web/admin Logo.tsx) ====== */
+function truckLogoSVG({withWordmark = true, height = 36} = {}){
+  const vbW = withWordmark ? 460 : 240;
+  // Primary palette — same hex values as web/admin Logo.tsx (variant='primary').
+  return `
+<svg class="logo-mark" xmlns="http://www.w3.org/2000/svg"
+     viewBox="0 0 ${vbW} 80" height="${height}" role="img" aria-label="Truck Work">
+  <title>Truck Work</title>
+  <rect x="86" y="20" width="98" height="36" rx="2"
+        fill="#f5f1e8" stroke="#1a1a1a" stroke-width="2"/>
+  <g stroke="#c9c2af" stroke-width="1.5">
+    <line x1="100" y1="22" x2="100" y2="54"/>
+    <line x1="114" y1="22" x2="114" y2="54"/>
+    <line x1="128" y1="22" x2="128" y2="54"/>
+    <line x1="142" y1="22" x2="142" y2="54"/>
+    <line x1="156" y1="22" x2="156" y2="54"/>
+    <line x1="170" y1="22" x2="170" y2="54"/>
+  </g>
+  <g transform="translate(178,28)">
+    <rect x="0" y="0" width="20" height="22" rx="1.5"
+          fill="#f0c419" stroke="#1a1a1a" stroke-width="1.5"/>
+    <rect x="6" y="-3" width="8" height="4" rx="1" fill="#1a1a1a"/>
+    <path d="M3 8 L6 11 L11 5" fill="none" stroke="#198754" stroke-width="2"
+          stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M3 16 L6 19 L11 13" fill="none" stroke="#198754" stroke-width="2"
+          stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <path d="M30 56 L30 36 L46 36 L52 24 L78 24 L78 56 Z"
+        fill="#c8102e" stroke="#1a1a1a" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M52 26 L74 26 L74 36 L48 36 Z"
+        fill="#4a90c8" stroke="#1a1a1a" stroke-width="1.5" stroke-linejoin="round"/>
+  <line x1="64" y1="36" x2="64" y2="56" stroke="#7a0a1f" stroke-width="1.5"/>
+  <rect x="30" y="42" width="6" height="10" fill="#1a1a1a"/>
+  <rect x="28" y="52" width="10" height="4" fill="#b0b3b8" stroke="#1a1a1a" stroke-width="1"/>
+  <circle cx="33" cy="40" r="2" fill="#fbbf24" stroke="#1a1a1a" stroke-width="0.75"/>
+  <rect x="74" y="14" width="3" height="12" fill="#b0b3b8" stroke="#1a1a1a" stroke-width="1"/>
+  <g>
+    <circle cx="44"  cy="62" r="9" fill="#1a1a1a"/>
+    <circle cx="44"  cy="62" r="3.5" fill="#b0b3b8" stroke="#1a1a1a" stroke-width="1"/>
+    <circle cx="108" cy="62" r="9" fill="#1a1a1a"/>
+    <circle cx="108" cy="62" r="3.5" fill="#b0b3b8" stroke="#1a1a1a" stroke-width="1"/>
+    <circle cx="166" cy="62" r="9" fill="#1a1a1a"/>
+    <circle cx="166" cy="62" r="3.5" fill="#b0b3b8" stroke="#1a1a1a" stroke-width="1"/>
+  </g>
+  <line x1="20" y1="71.5" x2="220" y2="71.5" stroke="currentColor" stroke-width="1" opacity="0.4"/>
+  ${withWordmark ? `
+    <g transform="translate(238,0)" fill="currentColor">
+      <text x="0" y="38" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif"
+            font-size="22" font-weight="800" letter-spacing="1.2">TRUCK WORK</text>
+      <text x="2" y="58" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif"
+            font-size="11" font-weight="500" letter-spacing="3" opacity="0.7">DISPATCH · TICKETS</text>
+    </g>` : ''}
+</svg>`;
+}
+
+/* Persona "avatar" art — uses the same brand language as the truck logo. */
+function personaSVG(kind){
+  // 80×80 monogram-style tile in the brand red, with the same outlined treatment.
+  const accent = '#c8102e';
+  const trailer = '#f5f1e8';
+  const ink = '#1a1a1a';
+  const glyph = {
+    admin: `<g stroke="${ink}" stroke-width="2" fill="none">
+              <rect x="20" y="22" width="40" height="40" rx="4" fill="${trailer}"/>
+              <line x1="26" y1="32" x2="54" y2="32"/>
+              <line x1="26" y1="40" x2="54" y2="40"/>
+              <line x1="26" y1="48" x2="44" y2="48"/>
+            </g>
+            <circle cx="56" cy="55" r="8" fill="${accent}" stroke="${ink}" stroke-width="2"/>
+            <path d="M52 55 L55 58 L60 52" stroke="#198754" stroke-width="2"
+                  stroke-linecap="round" stroke-linejoin="round" fill="none"/>`,
+    driver: `<path d="M16 50 L16 36 L26 36 L30 26 L48 26 L48 50 Z"
+                  fill="${accent}" stroke="${ink}" stroke-width="2" stroke-linejoin="round"/>
+            <path d="M30 28 L46 28 L46 36 L26 36 Z" fill="#4a90c8"
+                  stroke="${ink}" stroke-width="1.5"/>
+            <rect x="48" y="32" width="20" height="18" rx="2"
+                  fill="${trailer}" stroke="${ink}" stroke-width="2"/>
+            <circle cx="26" cy="56" r="6" fill="${ink}"/>
+            <circle cx="26" cy="56" r="2.5" fill="#b0b3b8"/>
+            <circle cx="58" cy="56" r="6" fill="${ink}"/>
+            <circle cx="58" cy="56" r="2.5" fill="#b0b3b8"/>`,
+    customer: `<circle cx="40" cy="32" r="10" fill="${trailer}" stroke="${ink}" stroke-width="2"/>
+              <path d="M20 64 C 20 50 60 50 60 64"
+                    fill="${accent}" stroke="${ink}" stroke-width="2" stroke-linejoin="round"/>
+              <rect x="46" y="46" width="14" height="10" rx="1.5"
+                    fill="#f0c419" stroke="${ink}" stroke-width="1.5"/>`,
+  }[kind] || '';
+  return `<svg viewBox="0 0 80 80" width="64" height="64" role="img" aria-hidden="true"
+               style="display:block">${glyph}</svg>`;
+}
+
+/* Inject brand into slide headers + persona avatars. */
+function applyBrand(){
+  document.querySelectorAll('.slide-head .brand').forEach(el=>{
+    if (!el.dataset.brandApplied){
+      el.innerHTML = truckLogoSVG({withWordmark:true, height:36});
+      el.dataset.brandApplied = '1';
+    }
+  });
+  document.querySelectorAll('.avatar[data-persona]').forEach(el=>{
+    if (!el.dataset.personaApplied){
+      el.innerHTML = personaSVG(el.dataset.persona);
+      el.dataset.personaApplied = '1';
+    }
+  });
+  // Oversize logo for the flier slide — wordmark off because the slide
+  // renders the "TRUCK WORK" name as its own typographic element.
+  const flier = document.getElementById('flierLogo');
+  if (flier && !flier.dataset.brandApplied){
+    flier.innerHTML = truckLogoSVG({withWordmark:false, height:120});
+    flier.dataset.brandApplied = '1';
+  }
+}
+
+/* ====== Deck navigation ====== */
+const slides = [...document.querySelectorAll('.slide')];
+const dotsBox = document.getElementById('dots');
+const idxBox = document.getElementById('idx');
+let cur = 0;
+slides.forEach((s,i)=>{
+  const d = document.createElement('div');
+  d.className = 'dot' + (i===0?' active':'');
+  d.title = s.dataset.title;
+  d.onclick = ()=>go(i);
+  dotsBox.appendChild(d);
+});
+function go(i){
+  cur = (i+slides.length)%slides.length;
+  slides.forEach((s,j)=>s.classList.toggle('active', j===cur));
+  [...dotsBox.children].forEach((d,j)=>d.classList.toggle('active', j===cur));
+  idxBox.textContent = `${cur+1} / ${slides.length} — ${slides[cur].dataset.title}`;
+  if (slides[cur].dataset.title === 'Architecture') ensureArch();
+  if (slides[cur].dataset.title === 'Scenarios') ensureScn();
+}
+document.getElementById('prev').onclick = ()=>go(cur-1);
+document.getElementById('next').onclick = ()=>go(cur+1);
+window.addEventListener('keydown', e=>{
+  if(e.key==='ArrowRight'||e.key===' '||e.key==='PageDown') go(cur+1);
+  else if(e.key==='ArrowLeft'||e.key==='PageUp') go(cur-1);
+  else if(e.key==='f'||e.key==='F'){
+    if(!document.fullscreenElement) document.documentElement.requestFullscreen();
+    else document.exitFullscreen();
+  }
+});
+applyBrand();
+
+/* ====== Theme picker (Light / Dark / System) ====== */
+const THEME_KEY = 'truckwork.presentation.theme';
+function systemTheme(){ return matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'; }
+function getThemePref(){
+  const v = localStorage.getItem(THEME_KEY);
+  return v==='light'||v==='dark'||v==='system' ? v : 'dark';   // default = VS Code dark
+}
+function applyTheme(pref){
+  const resolved = pref==='system' ? systemTheme() : pref;
+  document.documentElement.dataset.theme = resolved;
+  document.documentElement.dataset.themePreference = pref;
+  document.querySelectorAll('.theme-opt').forEach(b=>{
+    b.classList.toggle('active', b.dataset.themeSet === pref);
+  });
+  // architecture nodes use theme-aware fills, redraw if open
+  if (archInited){ archInited=false; drawArch(); archInited=true; }
+  if (scnInited){ buildStage(); renderScn(); }
+}
+function setTheme(pref){ localStorage.setItem(THEME_KEY, pref); applyTheme(pref); }
+document.querySelectorAll('.theme-opt').forEach(b=>{
+  b.addEventListener('click', ()=> setTheme(b.dataset.themeSet));
+});
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', ()=>{
+  if (getThemePref()==='system') applyTheme('system');
+});
+applyTheme(getThemePref());
+
+/* ====== Notification sounds (Web Audio — synthesized, no audio files) ======
+   Each "song" is a tiny patch. Triggered when a scenario step plays.
+   Off by default; first toggle plays a confirmation chime so the user knows it works. */
+const Sound = (() => {
+  let ctx = null;
+  let on  = localStorage.getItem('truckwork.presentation.sound') === 'on';
+
+  function ensureCtx(){
+    try{
+      if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+      if (ctx.state === 'suspended') ctx.resume();
+    } catch(e){ console.warn('AudioContext unavailable:', e); }
+    return ctx;
+  }
+
+  function tone({freq=440, dur=0.18, type='sine', gain=0.18, attack=0.005,
+                 release=0.08, t=0, slideTo=null, slideAt=0.5}){
+    const c = ensureCtx(); if (!c) return;
+    const start = c.currentTime + t;
+    const o = c.createOscillator();
+    const g = c.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(freq, start);
+    if (slideTo) o.frequency.linearRampToValueAtTime(slideTo, start + dur*slideAt);
+    g.gain.setValueAtTime(0.0001, start);
+    g.gain.exponentialRampToValueAtTime(gain, start + attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+    o.connect(g).connect(c.destination);
+    o.start(start);
+    o.stop(start + dur + release);
+  }
+  function chord(freqs, opts={}){
+    freqs.forEach((f,i)=> tone({...opts, freq:f, t:(opts.t||0) + i*(opts.spread||0)}));
+  }
+
+  /* Sound recipes — each evokes the action it accompanies. ≤ 600ms each. */
+  const recipes = {
+    click:    () => tone({freq:660, dur:0.06, type:'sine',     gain:0.08}),
+    offer:    () => { tone({freq:659.25,dur:0.18,type:'triangle',gain:0.20});
+                      tone({freq:987.77,dur:0.22,type:'triangle',gain:0.18,t:0.12}); },
+    accept:   () => chord([523.25, 659.25, 783.99], {dur:0.32, type:'sine', gain:0.18, spread:0.04}),
+    reject:   () => { tone({freq:392.00,dur:0.16,type:'triangle',gain:0.18});
+                      tone({freq:311.13,dur:0.22,type:'triangle',gain:0.16,t:0.12}); },
+    assigned: () => { tone({freq:880,   dur:0.32,type:'sine',     gain:0.16});
+                      tone({freq:1318.5,dur:0.32,type:'sine',     gain:0.08,t:0.01}); },
+    ping:     () => tone({freq:1500,    dur:0.06,type:'sine',     gain:0.07}),
+    capture:  () => { tone({freq:240,   dur:0.04,type:'square',   gain:0.18});
+                      tone({freq:160,   dur:0.06,type:'square',   gain:0.14,t:0.04}); },
+    event:    () => tone({freq:520,     dur:0.07,type:'sine',     gain:0.10}),
+    complete: () => chord([523.25, 659.25, 783.99, 1046.5], {dur:0.22, type:'triangle', gain:0.15, spread:0.08}),
+    cancel:   () => tone({freq:440,     dur:0.30,type:'sine',     gain:0.16, slideTo:220, slideAt:0.95}),
+    error:    () => tone({freq:160,     dur:0.30,type:'sawtooth', gain:0.18, slideTo:120, slideAt:0.9}),
+    authok:   () => { tone({freq:523.25,dur:0.10,type:'sine',     gain:0.14});
+                      tone({freq:783.99,dur:0.16,type:'sine',     gain:0.14,t:0.07}); },
+    push:     () => { tone({freq:1318.5,dur:0.08,type:'triangle', gain:0.16});
+                      tone({freq:1318.5,dur:0.08,type:'triangle', gain:0.16,t:0.13}); },
+    invoice:  () => { tone({freq:740,   dur:0.12,type:'sine',     gain:0.12});
+                      tone({freq:880,   dur:0.16,type:'sine',     gain:0.12,t:0.09});
+                      tone({freq:1175,  dur:0.20,type:'sine',     gain:0.12,t:0.20}); },
+    /* Confirmation chime — played the first time the user enables sound */
+    confirm:  () => chord([523.25, 659.25, 880], {dur:0.20, type:'sine', gain:0.15, spread:0.06}),
+  };
+
+  function updateBtn(){
+    const b = document.getElementById('soundToggle');
+    if (!b) return;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.title = on ? 'Sound is on — click to mute (M)' : 'Sound is off — click to enable (M)';
+    const ico = document.getElementById('soundIco');
+    const lbl = document.getElementById('soundLbl');
+    if (ico) ico.textContent = on ? '🔊' : '🔇';
+    if (lbl) lbl.textContent = on ? 'Sound on' : 'Sound off';
+    /* small pulse so the toggle is visibly responsive */
+    b.classList.remove('pulse');
+    void b.offsetWidth;
+    b.classList.add('pulse');
+  }
+
+  function play(name){
+    if (!on) return;
+    const r = recipes[name] || recipes.click;
+    try { r(); } catch(e){ console.warn('Sound play failed:', name, e); }
+  }
+  function set(v){
+    const next = !!v;
+    const wasOff = !on;
+    on = next;
+    localStorage.setItem('truckwork.presentation.sound', on ? 'on' : 'off');
+    updateBtn();
+    if (on){
+      ensureCtx();
+      /* Confirmation chime when first turning on (must run inside the click gesture) */
+      if (wasOff) try { recipes.confirm(); } catch(e){ console.warn(e); }
+    }
+  }
+  function toggle(){ set(!on); }
+
+  return { play, set, toggle, isOn: () => on };
+})();
+
+/* Wire up the button + the M shortcut. Defer to next tick so the DOM is settled. */
+(function bindSound(){
+  const btn = document.getElementById('soundToggle');
+  if (!btn){ console.warn('soundToggle element missing'); return; }
+  btn.addEventListener('click', (e) => {
+    e.preventDefault();
+    Sound.toggle();
+  });
+  /* Reflect persisted state visually without firing the confirm chime */
+  Sound.set(localStorage.getItem('truckwork.presentation.sound') === 'on');
+  /* The set() call above plays the confirm chime on first wireup if state was on.
+     To avoid that on page load we already initialised `on` from storage above,
+     so the wasOff branch only fires when actually flipping from off→on. */
+})();
+window.addEventListener('keydown', (e) => {
+  if ((e.key==='m'||e.key==='M') && !e.metaKey && !e.ctrlKey && !e.altKey) Sound.toggle();
+});
+
+go(0);
+
+/* Add a small wordmark in the footer too — matches the admin brand. */
+(function brandFooter(){
+  const f = document.querySelector('.footer');
+  if (!f) return;
+  const span = document.createElement('div');
+  span.className = 'brand'; span.style.cssText = 'display:flex;align-items:center;color:var(--muted);margin-right:6px';
+  span.innerHTML = truckLogoSVG({withWordmark:true, height:22});
+  f.insertBefore(span, f.firstChild);
+})();
+
+/* ====== Architecture diagram ====== */
+/* Three groups, each with its own colour + dashed cluster box:
+   - Microservices (ours, cyan)  — clients, gateway, Go services
+   - Infra platform (oss, red)   — data plane: Postgres, NATS, MinIO, Keycloak, OSM, MapLibre, FCM
+   - Observability (obs, amber)  — Prometheus, Loki, Grafana, Vector */
+// Layout: viewBox 1600×660. Vertical step = 72px, node h = 54px.
+// Groups fill the space: microservices (cols: clients|gateway|services),
+// infra (single col, 7 nodes), obs (2 cols: prom/graf/vector | loki/otel).
+const archGroups = [
+  {id:'g-ours', kind:'ours', label:'Microservices · built here',
+   x:  18, y: 18, w: 848, h: 622,
+   desc:'Bounded contexts in this repo. Three-layer split (Repo/Service/Handler), one Postgres module per service, async over JetStream. Clients are two web apps and two Flutter apps; api-gateway fronts seven Go services on :8081-:8087.'},
+  {id:'g-oss',  kind:'oss',  label:'Infra platform · open source',
+   x: 882, y: 18, w: 258, h: 622,
+   desc:'Data plane we run but don\'t maintain. Postgres holds system of record (incl. PostGIS), NATS JetStream carries events, MinIO stores ticket photos, Keycloak is the OIDC identity provider, MapLibre draws the live map on OpenStreetMap-based tiles.'},
+  {id:'g-obs',  kind:'obs',  label:'Observability · open source',
+   x:1156, y: 18, w: 426, h: 430,
+   desc:'Metrics, logs, traces, dashboards. Prometheus scrapes /metrics from every Go service (truckwork_* namespace), Vector ships slog JSON to Loki, services emit OTLP spans through the otel-collector to Grafana Tempo, and a read-only Postgres role (grafana_ro) lets Grafana run SELECT-only business queries. Seven dashboards land on Grafana — Unified, Business, Customer, Driver, HTTP, NATS, Traces.'},
+];
+const archNodes = [
+  // ---- Clients col (x=42) ----
+  {id:'admin',  label:'Admin Web',           sub:'React + Vite',       x: 42, y: 58, w:174, h:54, kind:'ours', href:'http://localhost:5173', desc:'Operations console — jobs, tickets, trucks, invoices, live map.'},
+  {id:'cust',   label:'Customer Web',        sub:'React + Vite',       x: 42, y:202, w:174, h:54, kind:'ours', href:'http://localhost:5175', desc:'Customer portal — their own jobs and invoices.'},
+  {id:'fl-d',   label:'Driver app',          sub:'Flutter · iOS+Android', x: 42, y:130, w:174, h:54, kind:'ours', href:'#simulate-driver', desc:'Native driver app for iOS and Android — the only driver client.'},
+  {id:'fl-c',   label:'Customer Flutter',    sub:'Flutter · iOS+Android',     x: 42, y:366, w:174, h:54, kind:'ours', href:'#simulate-customer', desc:'Native customer app.'},
+
+  // ---- Gateway col (x=268, centred on services) ----
+  {id:'gw',     label:'api-gateway',         sub:':8090 · OIDC PKCE · TLS',  x:268, y:218, w:174, h:54, kind:'ours', href:'http://localhost:8090/oauth/health', desc:'Single edge for BOTH web SPAs and the Flutter apps — reverse-proxies /api/<svc>/* to all seven services, terminates TLS when TLS_CERT_FILE/TLS_KEY_FILE are set (plain HTTP by default), runs the OIDC PKCE handshake on /oauth/*, per-IP token bucket (50 RPS / 100 burst, XFF only trusted from TRUSTED_PROXY_CIDRS), 25 MB body cap, security headers + CORS allow-list. AES-256-GCM HttpOnly session cookies; cookie writes only from an allowed origin.'},
+
+  // ---- Services col (x=494) ----
+  {id:'disp',   label:'dispatch-svc',        sub:':8081',              x:494, y: 58, w:174, h:54, kind:'ours', href:'http://localhost:8081/healthz', desc:'Jobs, customers, drivers. Publishes jobs.* on JetStream. Job status transitions are owner-only for drivers (403 on someone else\'s job); registries staff-only; onboarding records contact_info served to notification-svc via the static-bearer /internal/contacts endpoint.'},
+  {id:'tick',   label:'ticket-svc',          sub:':8082',              x:494, y:130, w:174, h:54, kind:'ours', href:'http://localhost:8082/healthz', desc:'Tickets + photos. Auto-creates on jobs.assigned.'},
+  {id:'trk',    label:'tracking-svc',        sub:':8083',              x:494, y:202, w:174, h:54, kind:'ours', href:'http://localhost:8083/healthz', desc:'GPS ingest. Powers admin LiveMap (staff-only). History + pings are job-scoped via the tracking_job_access projection (consumed off jobs.created/assigned): drivers/customers only see their own jobs, drivers can only ping jobs assigned to them.'},
+  {id:'truck',  label:'truck-svc',           sub:':8084',              x:494, y:274, w:174, h:54, kind:'ours', href:'http://localhost:8084/healthz', desc:'Fleet inventory + status.'},
+  {id:'inv',    label:'invoice-svc',         sub:':8085',              x:494, y:346, w:174, h:54, kind:'ours', href:'http://localhost:8085/healthz', desc:'Invoices, PDFs, CSV export. A completed job makes a $0 draft; setting the amount publishes invoices.created.'},
+  {id:'pay',    label:'payout-svc',          sub:':8086',              x:494, y:418, w:174, h:54, kind:'ours', href:'http://localhost:8086/healthz', desc:'Driver settlement. Consumes jobs.completed to draft a $0 payout (an admin sets the amount) and jobs.assigned to know the job\'s driver, MarkPaid wraps SELECT … FOR UPDATE + outbox + audit log in one tx.'},
+  {id:'notif',  label:'notification-svc',    sub:':8087',              x:494, y:490, w:184, h:54, kind:'ours', href:'http://localhost:8087/healthz', desc:'Email, SMS and push for jobs.created, invoices.created and payouts.paid. Providers are switched on by environment variables (SMTP, locally to Mailpit; Twilio; FCM), otherwise messages are only logged. Recipients come from dispatch-svc /internal/contacts. notification_log keeps one row per event and channel. Push needs device-token registration, which the apps do not do yet.'},
+
+  // ---- Infra platform col (x=896) ----
+  {id:'pg',     label:'PostgreSQL',          sub:'+ PostGIS',          x:896, y: 58, w:228, h:54, kind:'oss',  desc:'System of record. Forward-only embedded migrations per service.'},
+  {id:'nats',   label:'NATS',               sub:'JetStream',           x:896, y:130, w:228, h:54, kind:'oss',  href:'http://localhost:8222', desc:'Streams JOBS, TICKETS, TRACKING, INVOICES, PAYOUTS. Durable consumers.'},
+  {id:'minio',  label:'MinIO',              sub:'S3 compatible',       x:896, y:202, w:228, h:54, kind:'oss',  href:'http://localhost:9001', desc:'Ticket photos in a private bucket; ticket-svc streams them to callers who may see the ticket. invoice-svc reads them into PDFs.'},
+  {id:'kc',     label:'Keycloak',           sub:'OIDC / RBAC',         x:896, y:274, w:228, h:54, kind:'oss',  href:'http://localhost:8080', desc:'JWT issuer. Roles: admin, dispatcher, driver, customer.'},
+  {id:'mlg',    label:'MapLibre GL',        sub:'client renderer',     x:896, y:346, w:228, h:54, kind:'oss',  href:'https://maplibre.org/maplibre-gl-js/docs/', desc:'WebGL map rendering in the admin web app.'},
+  {id:'osm',    label:'Map tiles',          sub:'OpenStreetMap data',         x:896, y:418, w:228, h:54, kind:'oss',  href:'https://www.openstreetmap.org', desc:'Public tile services: OpenFreeMap and Esri in the admin web app, OpenStreetMap tile servers in the customer app.'},
+  {id:'fcm',    label:'FCM / APNs',         sub:'no device tokens yet', x:896, y:490, w:228, h:54, kind:'oss',  desc:'Mobile push gateways. notification-svc has an FCM provider; delivery waits on device-token registration in the Flutter apps, so push is only logged today.'},
+
+  // ---- Observability: 2 cols (left x=1172, right x=1366) ----
+  {id:'prom',   label:'Prometheus',          sub:'metrics',            x:1172, y: 58, w:178, h:54, kind:'obs',  href:'http://localhost:9090', desc:'Scrapes /metrics from each service.'},
+  {id:'loki',   label:'Loki',               sub:'logs',                x:1366, y: 58, w:178, h:54, kind:'obs',  href:'http://localhost:3100', desc:'Log store fed by Vector.'},
+  {id:'graf',   label:'Grafana',            sub:'7 dashboards',        x:1172, y:130, w:178, h:54, kind:'obs',  href:'http://localhost:3000', desc:'Unified + Business + HTTP + NATS + Traces + Customer + Driver. Datasources: Prom, Loki, Tempo, Postgres-RO.'},
+  {id:'vector', label:'Vector',             sub:'log shipper',         x:1366, y:130, w:178, h:54, kind:'obs',  href:'https://vector.dev/docs/', desc:'Pipeline shipping logs to Loki.'},
+  {id:'otel',   label:'otel-collector',     sub:'OTLP fan-out',        x:1172, y:202, w:178, h:54, kind:'obs',  href:'https://opentelemetry.io', desc:'Receives OTLP gRPC from every service, fans out to Tempo (+ debug).'},
+  {id:'tempo',  label:'Tempo',              sub:'traces',              x:1366, y:202, w:178, h:54, kind:'obs',  href:'http://localhost:3200', desc:'Stores spans; queried by Grafana Tempo datasource. tracesToLogsV2 jumps to Loki.'},
+  {id:'pgro',   label:'Postgres (RO)',      sub:'grafana_ro',          x:1172, y:274, w:372, h:54, kind:'obs',  desc:'Read-only role with SELECT on public.*. Powers the Business + Unified dashboards.'},
+];
+// Edge tuple: [from, to, label, kind?, desc?] — desc enriches the hover tooltip
+// for the most-interesting flows. Default desc falls back to archEdgeKindMeta.
+const archEdges = [
+  // Clients → gateway: TLS-terminated edge (HTTPS in prod / dev cert).
+  ['admin','gw','HTTPS'], ['cust','gw','HTTPS'], ['fl-d','gw','HTTPS'], ['fl-c','gw','HTTPS'],
+  // Gateway → services: internal hops stay HTTP on the bridge (TLS ends at the edge).
+  ['gw','disp','HTTP'], ['gw','tick','HTTP'], ['gw','trk','HTTP'], ['gw','truck','HTTP'], ['gw','inv','HTTP'], ['gw','pay','HTTP'], ['gw','notif','HTTP'],
+
+  // Services to PG
+  ['disp','pg','SQL', null, 'Status transitions use SELECT … FOR UPDATE to serialise concurrent edits and prevent double-publish of jobs.status_changed.'],
+  ['tick','pg','SQL'], ['trk','pg','SQL'], ['truck','pg','SQL'], ['inv','pg','SQL'], ['pay','pg','SQL'],
+  // MinIO
+  ['tick','minio','PUT/GET', null, 'Ticket photos go to MinIO under tickets/{ticket_id}/. Postgres stores only the keys; ticket-svc streams each photo to callers who may see the ticket.'],
+  ['inv','minio','GET photos'],
+
+  // NATS publish (ours -> nats)  : event edges
+  ['disp','nats','jobs.*','evt', 'dispatch-svc publishes jobs.created, jobs.assigned, jobs.status_changed, jobs.completed on the JOBS stream after each DB commit. Envelope is CloudEvents-style with type = NATS subject.'],
+  ['tick','nats','tickets.*','evt', 'ticket-svc publishes tickets.created (on consume of jobs.assigned) and tickets.completed (when the driver closes the ticket). Stream TICKETS, 30-day file retention.'],
+  ['trk','nats','tracking.*','evt', 'tracking-svc publishes tracking.pinged for every GPS ping. It also publishes tracking.geofence_entered and geofence_exited.'],
+  ['inv','nats','invoices.created','evt'], ['pay','nats','payouts.paid','evt'],
+  ['nats','trk','jobs.created · assigned','evt', 'tracking-svc keeps its own list of who may see and ping each job.'],
+  // NATS subscribe
+  ['nats','tick','jobs.assigned','evt', 'Durable named consumer ticket-svc-jobs-assigned (AckExplicit). On message, ticket-svc INSERTs a ticket with UNIQUE(job_id) — dedupes redelivery.'],
+  ['nats','inv','jobs.completed','evt', 'invoice-svc auto-drafts an invoice on jobs.completed. Idempotent via UNIQUE(job_id); consumer-side span links back to the originating HTTP request via the envelope traceparent.'],
+  ['nats','pay','jobs.assigned · completed','evt', 'payout-svc records the job\'s driver on jobs.assigned and drafts a $0 payout on jobs.completed. Idempotent via UNIQUE(job_id); an admin sets the amount with PUT /payouts/{id}; paying publishes payouts.paid.'],
+  ['nats','notif','created · paid','evt', 'notification-svc consumes jobs.created, invoices.created and payouts.paid and sends SMS, email or push.'],
+
+  // Auth
+  ['kc','gw','JWT', null, 'OIDC PKCE handshake — SPA navigates to /oauth/login on the gateway; gateway redirects to Keycloak; callback exchanges code + verifier and sets an AES-256-GCM-encrypted HttpOnly tw_session cookie. SessionMiddleware promotes the cookie into an Authorization: Bearer header before upstream JWT verification.'],
+  ['kc','disp','JWKS', null, 'Every Go service fetches Keycloak\'s JWKS at boot. With auth on, a service retries discovery for about 75 seconds and then exits — fail closed.'],
+  ['kc','tick','JWKS'], ['kc','trk','JWKS'], ['kc','truck','JWKS'], ['kc','inv','JWKS'],
+
+  // Metrics / logs / traces
+  ['disp','prom','/metrics','metrics', 'Every Go service exposes /metrics in the truckwork_* namespace — http_requests_total, http_request_duration_ms (histogram), nats_published_total. Prometheus scrapes every 15s.'],
+  ['tick','prom','/metrics','metrics'], ['trk','prom','/metrics','metrics'], ['truck','prom','/metrics','metrics'], ['inv','prom','/metrics','metrics'], ['pay','prom','/metrics','metrics'], ['notif','prom','/metrics','metrics'],
+  ['disp','vector','slog','metrics', 'slog JSON on stdout → Vector → Loki. No PII (no raw JWTs, no source.JSONData, no full request bodies).'],
+  ['tick','vector','slog','metrics'], ['trk','vector','slog','metrics'],
+  ['vector','loki','logs','metrics'],
+  // OTLP traces — every service ships spans through the collector to Tempo;
+  // Grafana reads Tempo over the bottom row of obs nodes.
+  ['disp','otel','OTLP','metrics', 'pkg/tracing.Init installs an OTLP gRPC TracerProvider in every service; the HTTP mux is wrapped so every request emits a "METHOD /path" root span.'],
+  ['tick','otel','OTLP','metrics'], ['trk','otel','OTLP','metrics'], ['truck','otel','OTLP','metrics'], ['inv','otel','OTLP','metrics'], ['pay','otel','OTLP','metrics'], ['notif','otel','OTLP','metrics'],
+  ['otel','tempo','OTLP','metrics', 'Collector fans OTLP spans to Tempo (and a debug exporter). Tempo stores blocks on /var/tempo and serves TraceQL on :3200.'],
+  ['pg','pgro','SELECT','metrics', 'grafana_ro is a SELECT-only LOGIN role created in deploy/postgres/init.sql so a misconfigured Grafana panel can never mutate data.'],
+  ['prom','graf','data','metrics'], ['loki','graf','data','metrics'], ['tempo','graf','traces','metrics'], ['pgro','graf','SQL','metrics'],
+
+  // Maps & push
+  ['admin','mlg','render','metrics'], ['mlg','osm','tiles','metrics'],
+  ['notif','fcm','push (not yet)','evt', 'The FCM provider exists; this hop starts working once the apps register device tokens.'],
+];
+var archInited = false;
+const archHome = archNodes.map(n => ({ id: n.id, x: n.x, y: n.y }));
+function resetArchPositions(){
+  archHome.forEach(h => {
+    const n = archNodes.find(m => m.id === h.id);
+    if (n){ n.x = h.x; n.y = h.y; }
+  });
+}
+function ensureArch(){
+  if (archInited) return; archInited = true;
+  drawArch();
+}
+// Short helper to make SVG elements with attrs in one call.
+const SVG_NS = 'http://www.w3.org/2000/svg';
+function svgEl(tag, attrs){
+  const el = document.createElementNS(SVG_NS, tag);
+  if (attrs) for (const k in attrs) el.setAttribute(k, attrs[k]);
+  return el;
+}
+
+// Edge kind → human-friendly tooltip metadata. Used to enrich the hover tip
+// so the diagram is self-documenting — what flows through each line.
+const archEdgeKindMeta = {
+  evt:     { title:'NATS event',      hint:'Asynchronous publish/subscribe over JetStream. Durable consumer, idempotent handler.' },
+  metrics: { title:'Observability',   hint:'Out-of-band scrape, log shipping, or trace export. Never on the request path.' },
+  default: { title:'Sync call',       hint:'HTTP request/response (or SQL/object-store I/O). Same goroutine, same transaction.' },
+};
+
+function drawArch(){
+  const svg = document.getElementById('arch');
+  const gNodes = svg.querySelector('#nodes');
+  const gEdges = svg.querySelector('#edges');
+  const gGroups = svg.querySelector('#groups');
+  gNodes.innerHTML = ''; gEdges.innerHTML = ''; gGroups.innerHTML = '';
+  const byId = Object.fromEntries(archNodes.map(n => [n.id, n]));
+
+  // ---------- Groups (cluster boxes + labels) ------------------------------
+  // Each group is hoverable — tooltip explains what's in the area.
+  const groupRendered = [];
+  archGroups.forEach(grp => {
+    const r = svgEl('rect', {
+      x: grp.x, y: grp.y, width: grp.w, height: grp.h,
+      rx: 10, ry: 10, class: 'group-rect ' + grp.kind,
+    });
+    gGroups.appendChild(r);
+    const t = svgEl('text', {
+      x: grp.x + 16, y: grp.y + 22, class: 'group-label ' + grp.kind,
+    });
+    t.textContent = grp.label;
+    gGroups.appendChild(t);
+    groupRendered.push({ grp, rect: r });
+  });
+
+  // ---------- Geometry helpers --------------------------------------------
+  const nodeCenter = n => ({ x: n.x + n.w / 2, y: n.y + n.h / 2 });
+  function nodeAnchor(a, b){
+    // pick the midpoint on a's edge that faces b
+    const ca = nodeCenter(a), cb = nodeCenter(b);
+    const dx = cb.x - ca.x, dy = cb.y - ca.y;
+    if (Math.abs(dx) > Math.abs(dy)) return { x: dx > 0 ? a.x + a.w : a.x, y: ca.y };
+    return { x: ca.x, y: dy > 0 ? a.y + a.h : a.y };
+  }
+  function edgeGeom(a, b){
+    const sa = nodeAnchor(a, b), sb = nodeAnchor(b, a);
+    const mx = (sa.x + sb.x) / 2, my = (sa.y + sb.y) / 2;
+    const path = `M${sa.x},${sa.y} Q${mx},${sa.y} ${mx},${my} T${sb.x},${sb.y}`;
+    const back = archEdges.some(e => e[0] === b.id && e[1] === a.id);
+    const lift = back ? (a.kind === 'oss' ? -10 : 4) : 4;
+    return { path, lx: mx, ly: my - lift }; // label sits a few px above the curve apex
+  }
+
+  // ---------- Edges (path + invisible hit-area + label) -------------------
+  // Each entry stays in `edgeRendered` so moveDrag can reposition path AND
+  // label atomically — fixes the "text doesn't move with the line" bug.
+  const edgeRendered = [];
+  archEdges.forEach(e => {
+    const [s, t, label, kind, desc] = e;
+    const a = byId[s], b = byId[t];
+    if (!a || !b) return;
+
+    const geom = edgeGeom(a, b);
+    const cls = 'edge' + (kind ? ' ' + kind : '');
+    const path = svgEl('path', {
+      d: geom.path, class: cls,
+      'marker-end': kind === 'evt' ? 'url(#arr-evt)' : 'url(#arr)',
+    });
+    path.dataset.from = s; path.dataset.to = t;
+    gEdges.appendChild(path);
+
+    // Invisible thick hit path — makes hover targets larger without changing
+    // the visual stroke width. Appended AFTER the visible path so the visible
+    // stroke wins paint order while the hit area still receives events.
+    const hit = svgEl('path', { d: geom.path, class: 'edge-hit' });
+    hit.dataset.from = s; hit.dataset.to = t;
+    gEdges.appendChild(hit);
+
+    let labelEl = null;
+    if (label){
+      labelEl = svgEl('text', {
+        x: geom.lx, y: geom.ly,
+        class: 'edge-label', 'text-anchor': 'middle',
+      });
+      labelEl.textContent = label;
+      gEdges.appendChild(labelEl);
+    }
+
+    edgeRendered.push({ from: s, to: t, label, kind, desc, path, hit, labelEl });
+  });
+
+  // ---------- Nodes (rect + title + sub) ----------------------------------
+  const nodeRendered = {};
+  archNodes.forEach(n => {
+    const g = svgEl('g', {
+      class: 'node', transform: `translate(${n.x},${n.y})`,
+    });
+    g.dataset.id = n.id;
+
+    const fill = n.kind === 'ours' ? 'url(#g-ours)'
+               : n.kind === 'obs'  ? 'url(#g-obs)'
+                                   : 'url(#g-oss)';
+    const stroke = n.kind === 'ours' ? '#7dd3fc'
+                 : n.kind === 'obs'  ? '#fcd34d'
+                                     : '#fca5a5';
+    g.appendChild(svgEl('rect', {
+      width: n.w, height: n.h, rx: 6, ry: 6,
+      fill, stroke, 'stroke-width': '1',
+    }));
+    const t1 = svgEl('text', { x: 14, y: 26 });
+    t1.textContent = n.label;
+    g.appendChild(t1);
+    const t2 = svgEl('text', { class: 'sub', x: 14, y: 46 });
+    t2.textContent = n.sub;
+    g.appendChild(t2);
+
+    gNodes.appendChild(g);
+    nodeRendered[n.id] = g;
+  });
+
+  // ---------- Tooltip + drag plumbing -------------------------------------
+  const tip = document.getElementById('tip');
+  let drag = null;
+  let tipOwner = null; // 'node:<id>' | 'edge:<i>' | 'group:<id>' — debounce hover-leave
+
+  function svgPoint(clientX, clientY){
+    const pt = svg.createSVGPoint();
+    pt.x = clientX; pt.y = clientY;
+    return pt.matrixTransform(document.getElementById('viewport').getScreenCTM().inverse());
+  }
+  function placeTip(clientX, clientY){
+    tip.style.left = clientX + 'px';
+    tip.style.top  = clientY + 'px';
+  }
+  function showTipHtml(owner, html, clientX, clientY){
+    tipOwner = owner;
+    tip.innerHTML = html;
+    tip.classList.add('show');
+    placeTip(clientX, clientY);
+  }
+  function hideTip(owner){
+    if (owner && tipOwner && tipOwner !== owner) return;
+    tipOwner = null;
+    tip.classList.remove('show');
+  }
+  function nodeTipHtml(n){
+    const kindLabel = n.kind === 'ours' ? 'Ours' : (n.kind === 'obs' ? 'Observability' : 'Open source');
+    const link = n.href
+      ? `<a class="tip-link" href="${n.href}" tabindex="-1">↗ ${n.href}</a>`
+      : '';
+    return `
+      <div class="tip-title">${n.label}<span class="tip-kind ${n.kind}">${kindLabel}</span></div>
+      <div class="tip-body">${n.desc || ''}</div>
+      ${link}`;
+  }
+  function edgeTipHtml(edge){
+    const meta = archEdgeKindMeta[edge.kind] || archEdgeKindMeta.default;
+    const a = byId[edge.from], b = byId[edge.to];
+    const labelLine = edge.label ? `<code>${edge.label}</code> · ` : '';
+    const body = edge.desc || meta.hint;
+    return `
+      <div class="tip-title">${a.label} → ${b.label}<span class="tip-kind ${edge.kind || ''}">${meta.title}</span></div>
+      <div class="tip-body">${labelLine}${body}</div>`;
+  }
+  function groupTipHtml(grp){
+    const members = archNodes.filter(n => n.kind === grp.kind).map(n => n.label).join(', ');
+    return `
+      <div class="tip-title">${grp.label}<span class="tip-kind ${grp.kind}">Area</span></div>
+      <div class="tip-body">${grp.desc || ''}<br><span style="display:block;margin-top:6px;font-size:11px;color:var(--muted)">Includes: ${members}</span></div>`;
+  }
+
+  function startDrag(nodeEl, clientX, clientY){
+    const id = nodeEl.dataset.id;
+    const n = byId[id];
+    const p = svgPoint(clientX, clientY);
+    drag = { id, dx: p.x - n.x, dy: p.y - n.y, moved: false,
+             startX: clientX, startY: clientY };
+    nodeEl.classList.add('dragging');
+    nodeEl.parentNode.appendChild(nodeEl); // raise so the dragged node is on top
+    showTipHtml('node:' + id, nodeTipHtml(n), clientX, clientY);
+  }
+  function moveDrag(clientX, clientY){
+    if (!drag) return;
+    const dist = Math.hypot(clientX - drag.startX, clientY - drag.startY);
+    if (dist > 4) drag.moved = true;
+
+    const p = svgPoint(clientX, clientY);
+    const n = byId[drag.id];
+    n.x = Math.max(0, Math.min(1600 - n.w, p.x - drag.dx));
+    n.y = Math.max(0, Math.min( 660 - n.h, p.y - drag.dy));
+    nodeRendered[n.id].setAttribute('transform', `translate(${n.x},${n.y})`);
+
+    // Reposition every edge touching this node — path + hit + label together.
+    for (const er of edgeRendered){
+      if (er.from !== drag.id && er.to !== drag.id) continue;
+      const geom = edgeGeom(byId[er.from], byId[er.to]);
+      er.path.setAttribute('d', geom.path);
+      er.hit.setAttribute('d', geom.path);
+      if (er.labelEl){
+        er.labelEl.setAttribute('x', geom.lx);
+        er.labelEl.setAttribute('y', geom.ly);
+      }
+    }
+    placeTip(clientX, clientY);
+  }
+  function endDrag(clientX, clientY){
+    if (drag){
+      const g = nodeRendered[drag.id];
+      if (g) g.classList.remove('dragging');
+      // clean click (no real movement) → open link or trigger simulation
+      if (!drag.moved){
+        const n = byId[drag.id];
+        if (n && n.href) {
+          if (n.id === 'fl-d') {
+            showSimulationModal('Driver Flutter Simulation', 'To run the Driver Flutter app, open your terminal and run:<br><code>cd mobile/apps/driver && flutter run</code><br>Or scan the QR code below to install on a device.');
+          } else if (n.id === 'fl-c') {
+            showSimulationModal('Customer Flutter Simulation', 'To run the Customer Flutter app, open your terminal and run:<br><code>cd mobile/apps/customer && flutter run</code><br>Or scan the QR code below to install on a device.');
+          } else {
+            window.open(n.href, '_blank', 'noopener');
+          }
+        }
+      }
+    }
+    drag = null;
+    hideTip();
+  }
+
+  // Nodes with a link get a pointer cursor override
+  // (done after draw so the <g> elements exist)
+  archNodes.forEach(n=>{
+    if (!n.href) return;
+    const g = svg.querySelector(`.node[data-id="${n.id}"]`);
+    if (g) {
+      g.style.cursor = 'pointer';
+      // Add direct click handler for simulation nodes
+      if (n.id === 'fl-d' || n.id === 'fl-c') {
+        g.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (n.id === 'fl-d') {
+            showSimulationModal('Driver Flutter Simulation', 'To run the Driver Flutter app, open your terminal and run:<br><code>cd mobile/apps/driver && flutter run</code><br>Or scan the QR code below to install on a device.');
+          } else if (n.id === 'fl-c') {
+            showSimulationModal('Customer Flutter Simulation', 'To run the Customer Flutter app, open your terminal and run:<br><code>cd mobile/apps/customer && flutter run</code><br>Or scan the QR code below to install on a device.');
+          }
+        });
+      }
+    }
+  });
+
+  // Add simulation modal if not present
+  if (!document.getElementById('simulationModal')) {
+    const modal = document.createElement('div');
+    modal.id = 'simulationModal';
+    modal.style.cssText = 'display:none;position:fixed;z-index:9999;left:0;top:0;width:100vw;height:100vh;background:rgba(30,30,30,0.85);align-items:center;justify-content:center;';
+    modal.innerHTML = `
+      <div style="background:#222;padding:32px 24px 24px 24px;border-radius:12px;max-width:400px;width:90vw;box-shadow:0 8px 32px #000;position:relative;color:#fff;">
+        <button id="closeSimulationModal" style="position:absolute;top:12px;right:16px;background:none;border:none;color:#fff;font-size:22px;cursor:pointer">&times;</button>
+        <h2 id="simulationModalTitle" style="margin-top:0;font-size:22px"></h2>
+        <div id="simulationModalBody" style="margin-bottom:12px;font-size:15px"></div>
+        <div id="simulationModalQR" style="text-align:center"></div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+    document.getElementById('closeSimulationModal').onclick = function(){
+      modal.style.display = 'none';
+    };
+  }
+
+  // ---------- Hover dispatch: nodes / edges / groups ---------------------
+  // A single mousemove handler decides what the cursor is over and what
+  // tooltip to show. Edge hit-targets are the invisible .edge-hit paths.
+  function hoverInfo(target){
+    if (!target || !target.closest) return null;
+    const nodeEl = target.closest('.node');
+    if (nodeEl) return { kind:'node', el:nodeEl, id:nodeEl.dataset.id };
+    const edgeEl = target.closest('.edge, .edge-hit');
+    if (edgeEl) return { kind:'edge', el:edgeEl, from:edgeEl.dataset.from, to:edgeEl.dataset.to };
+    const groupEl = target.closest('.group-rect');
+    if (groupEl){
+      // Map back to the group def via DOM order — rects appended in archGroups order.
+      const idx = groupRendered.findIndex(g => g.rect === groupEl);
+      if (idx >= 0) return { kind:'group', el:groupEl, grp:groupRendered[idx].grp };
+    }
+    return null;
+  }
+
+  // The pointer listeners are bound once (bindArchInput). Each redraw only
+  // swaps in the handlers that close over the current elements.
+  archApi = {
+    startDrag, moveDrag, endDrag, hideTip,
+    hover(e){
+      const info = hoverInfo(e.target);
+      if (!info){ hideTip(); return; }
+      if (info.kind === 'node'){
+        showTipHtml('node:' + info.id, nodeTipHtml(byId[info.id]), e.clientX, e.clientY);
+      } else if (info.kind === 'edge'){
+        const er = edgeRendered.find(x => x.from === info.from && x.to === info.to);
+        if (er) showTipHtml(`edge:${info.from}->${info.to}`, edgeTipHtml(er), e.clientX, e.clientY);
+      } else if (info.kind === 'group'){
+        showTipHtml('group:' + info.grp.id, groupTipHtml(info.grp), e.clientX, e.clientY);
+      }
+    },
+    cancelDrag(){
+      if (!drag) return;
+      const g = nodeRendered[drag.id];
+      if (g) g.classList.remove('dragging');
+      drag = null; hideTip();
+    },
+  };
+  bindArchInput();
+}
+
+/* ---- Pan and zoom ------------------------------------------------------- */
+let archApi = null;
+let archBound = false;
+const ARCH_MIN_ZOOM = 0.5, ARCH_MAX_ZOOM = 3;
+const archView = { k: 1, x: 0, y: 0 };
+
+// Screen coordinates -> viewBox units (before pan and zoom).
+function archViewBoxPoint(clientX, clientY){
+  const svg = document.getElementById('arch');
+  const pt = svg.createSVGPoint();
+  pt.x = clientX; pt.y = clientY;
+  return pt.matrixTransform(svg.getScreenCTM().inverse());
+}
+function applyArchView(){
+  // Keep part of the diagram on screen however far it is panned.
+  const clamp = (v, size) => Math.min(size * 0.8, Math.max(size * (0.2 - archView.k), v));
+  archView.x = clamp(archView.x, 1600);
+  archView.y = clamp(archView.y, 660);
+  document.getElementById('viewport').setAttribute('transform',
+    `translate(${archView.x},${archView.y}) scale(${archView.k})`);
+}
+// Zoom so that the diagram point under viewBox point `p` stays under it.
+function zoomArchAt(p, factor){
+  const k = Math.min(ARCH_MAX_ZOOM, Math.max(ARCH_MIN_ZOOM, archView.k * factor));
+  const r = k / archView.k;
+  archView.x = p.x - (p.x - archView.x) * r;
+  archView.y = p.y - (p.y - archView.y) * r;
+  archView.k = k;
+  applyArchView();
+}
+function resetArch(){
+  archView.k = 1; archView.x = 0; archView.y = 0;
+  resetArchPositions();
+  drawArch();
+  applyArchView();
+}
+
+function bindArchInput(){
+  if (archBound) return; archBound = true;
+  const svg = document.getElementById('arch');
+  const pointers = new Map(); // pointerId -> {x, y} in client coordinates
+  let mode = null;            // 'node' | 'pan' | 'pinch'
+  let last = null;            // previous pan point or pinch {mid, dist}
+  let downOnNode = false;
+
+  const two = () => {
+    const [a, b] = [...pointers.values()];
+    return {
+      mid: archViewBoxPoint((a.x + b.x) / 2, (a.y + b.y) / 2),
+      dist: Math.hypot(a.x - b.x, a.y - b.y) || 1,
+    };
+  };
+
+  svg.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    try { svg.setPointerCapture(e.pointerId); } catch (_) {}
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 2){
+      archApi.cancelDrag();
+      mode = 'pinch'; last = two();
+      return;
+    }
+    if (pointers.size > 2) return;
+    const node = e.target.closest('.node');
+    downOnNode = !!node;
+    if (node){
+      mode = 'node';
+      archApi.startDrag(node, e.clientX, e.clientY);
+    } else {
+      mode = 'pan';
+      last = archViewBoxPoint(e.clientX, e.clientY);
+      archApi.hideTip();
+      svg.classList.add('grabbing');
+    }
+  });
+
+  svg.addEventListener('pointermove', e => {
+    if (!pointers.has(e.pointerId)){
+      if (!mode && e.pointerType === 'mouse') archApi.hover(e);
+      return;
+    }
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (mode === 'node'){
+      archApi.moveDrag(e.clientX, e.clientY);
+    } else if (mode === 'pan'){
+      const p = archViewBoxPoint(e.clientX, e.clientY);
+      archView.x += p.x - last.x; archView.y += p.y - last.y;
+      last = p;
+      applyArchView();
+    } else if (mode === 'pinch' && pointers.size >= 2){
+      const now = two();
+      archView.x += now.mid.x - last.mid.x; archView.y += now.mid.y - last.mid.y;
+      zoomArchAt(now.mid, now.dist / last.dist);
+      last = now;
+    }
+  });
+
+  const release = e => {
+    if (!pointers.delete(e.pointerId)) return;
+    if (mode === 'node'){
+      if (e.type === 'pointerup') archApi.endDrag(e.clientX, e.clientY);
+      else archApi.cancelDrag();
+      mode = null;
+    } else if (pointers.size === 1){
+      // One finger lifted from a pinch: carry on panning with the other.
+      const [rest] = pointers.values();
+      mode = 'pan'; last = archViewBoxPoint(rest.x, rest.y);
+    } else if (pointers.size === 0){
+      mode = null;
+    }
+    if (mode !== 'pan') svg.classList.remove('grabbing');
+  };
+  svg.addEventListener('pointerup', release);
+  svg.addEventListener('pointercancel', release);
+  svg.addEventListener('pointerleave', () => { if (!mode) archApi.hideTip(); });
+
+  // Wheel, and the trackpad pinch that browsers report as ctrl+wheel.
+  svg.addEventListener('wheel', e => {
+    e.preventDefault();
+    archApi.hideTip();
+    const unit = e.deltaMode === 1 ? 16 : 1;
+    zoomArchAt(archViewBoxPoint(e.clientX, e.clientY),
+               Math.exp(-e.deltaY * unit * (e.ctrlKey ? 0.01 : 0.0015)));
+  }, { passive: false });
+
+  // Trackpad pinch in Safari, which sends gesture events instead.
+  let gestureScale = 1;
+  svg.addEventListener('gesturestart', e => { e.preventDefault(); gestureScale = e.scale; });
+  svg.addEventListener('gesturechange', e => {
+    e.preventDefault();
+    if (pointers.size) return; // touch pinch is handled by the pointer events
+    zoomArchAt(archViewBoxPoint(e.clientX, e.clientY), e.scale / gestureScale);
+    gestureScale = e.scale;
+  });
+
+  // A captured pointer reports the <svg> as its target, so remember what was
+  // under it when it went down.
+  svg.addEventListener('dblclick', () => { if (!downOnNode) resetArch(); });
+
+  const centre = { x: 800, y: 330 };
+  document.getElementById('zoomIn').onclick = () => zoomArchAt(centre, 1.25);
+  document.getElementById('zoomOut').onclick = () => zoomArchAt(centre, 0.8);
+  document.getElementById('resetLayout').onclick = resetArch;
+}
+
+function showSimulationModal(title, bodyHtml) {
+  const modal = document.getElementById('simulationModal');
+  if (!modal) return;
+  document.getElementById('simulationModalTitle').innerHTML = title;
+  document.getElementById('simulationModalBody').innerHTML = bodyHtml;
+  document.getElementById('simulationModalQR').innerHTML = '';
+  modal.style.display = 'flex';
+}
+
+/* ====== Scenarios ====== */
+const SCENARIOS = {
+  happy: {
+    name:'Happy path: dispatch → accept → ticket → invoice',
+    steps:[
+      {who:'admin', t:'00:00', d:'Dispatcher creates a job through the gateway', from:'admin', to:'gw', sound:'click'},
+      {who:'system', t:'00:00', d:'dispatch-svc INSERT job, COMMIT, publish jobs.created', from:'disp', to:'nats', kind:'evt', badge:'jobs.created', badgeKind:'info', sound:'event'},
+      {who:'admin', t:'00:01', d:'Dispatcher offers the job to driver D-12', from:'admin', to:'disp', sound:'assigned'},
+      {who:'driver', t:'00:02', d:'Driver opens the app and sees the offer', from:'disp', to:'driver', sound:'offer'},
+      {who:'driver', t:'00:02', d:'Driver taps Accept → POST /jobs/{id}/accept', from:'driver', to:'disp', badge:'200 OK', badgeKind:'ok', sound:'accept'},
+      {who:'system', t:'00:02', d:'SELECT … FOR UPDATE; offered → accepted; publish jobs.assigned', from:'disp', to:'nats', kind:'evt', badge:'jobs.assigned', badgeKind:'info', sound:'event'},
+      {who:'system', t:'00:02', d:'ticket-svc consumer creates the ticket (UNIQUE(job_id))', from:'nats', to:'tick', kind:'evt', sound:'event'},
+      {who:'driver', t:'00:05', d:'Driver app sends positions to tracking-svc', from:'driver', to:'trk', sound:'ping'},
+      {who:'admin', t:'00:05', d:'Admin live map renders MapLibre GL with OpenFreeMap tiles', from:'trk', to:'admin', sound:'click'},
+      {who:'driver', t:'00:25', d:'Driver takes photos; ticket-svc stores them in MinIO', from:'tick', to:'minio', sound:'capture'},
+      {who:'driver', t:'00:30', d:'Driver completes the ticket and the job; publish jobs.completed', from:'disp', to:'nats', kind:'evt', sound:'complete'},
+      {who:'system', t:'00:30', d:'invoice-svc drafts a $0 invoice, payout-svc a $0 payout', from:'nats', to:'inv', kind:'evt', sound:'invoice'},
+      {who:'admin', t:'00:31', d:'Admin sets the amount; invoices.created notifies the customer', from:'inv', to:'nats', kind:'evt', sound:'event'},
+      {who:'customer', t:'00:32', d:'Customer downloads the invoice PDF', from:'inv', to:'cust', sound:'invoice'},
+    ],
+  },
+  reject: {
+    name:'Driver rejects → re-dispatch',
+    steps:[
+      {who:'admin', t:'00:00', d:'Dispatcher offers J-7 to driver D-04', from:'admin', to:'disp', sound:'click'},
+      {who:'driver', t:'00:00', d:'Driver D-04 sees the new offer', from:'disp', to:'driver', sound:'offer'},
+      {who:'driver', t:'00:01', d:'Driver D-04 taps Reject → POST /jobs/{id}/reject', from:'driver', to:'disp', badge:'rejected', badgeKind:'bad', sound:'reject'},
+      {who:'system', t:'00:01', d:'Row lock; offered → rejected', from:'disp', to:'pg', sound:'click'},
+      {who:'system', t:'00:01', d:'Publish jobs.status_changed (rejected)', from:'disp', to:'nats', kind:'evt', sound:'event'},
+      {who:'admin', t:'00:02', d:'Admin offers the job to driver D-12', from:'admin', to:'disp', sound:'click'},
+      {who:'driver', t:'00:03', d:'D-12 accepts; flow continues as the happy path', from:'driver', to:'disp', badge:'accepted', badgeKind:'ok', sound:'accept'},
+    ],
+  },
+  cancel: {
+    name:'Dispatcher cancels a job',
+    steps:[
+      {who:'admin', t:'00:00', d:'Dispatcher sets the status to cancelled (API)', from:'admin', to:'disp', sound:'click'},
+      {who:'system', t:'00:00', d:'Row lock; publish jobs.status_changed (cancelled)', from:'disp', to:'nats', kind:'evt', sound:'cancel'},
+      {who:'driver', t:'00:01', d:'The job shows as cancelled on the next refresh', from:'disp', to:'driver', sound:'click'},
+    ],
+  },
+  outage: {
+    name:'NATS publish failure (transactional outbox)',
+    steps:[
+      {who:'admin',  t:'00:00', d:'Admin creates and assigns job', from:'admin', to:'disp', sound:'click'},
+      {who:'system', t:'00:00', d:'BEGIN tx → INSERT job + outbox_events row + COMMIT', from:'disp', to:'pg', badge:'commit (data + outbox)', badgeKind:'ok', sound:'authok'},
+      {who:'system', t:'00:00', d:'Drainer picks the row up, tries to publish to NATS — broker is down', from:'disp', to:'nats', kind:'evt', badge:'attempts++  last_error="context deadline exceeded"', badgeKind:'bad', sound:'error'},
+      {who:'system', t:'00:01', d:'Row stays pending; SQL backoff (LEAST(attempts, 6) × 5s) skips it on the next tick', from:'pg', to:'pg', sound:'event'},
+      {who:'system', t:'00:02', d:'NATS partition resolves; next drainer tick publishes the envelope, marks published_at, ticket-svc consumes', from:'nats', to:'tick', kind:'evt', badge:'published_at set', badgeKind:'ok', sound:'event'},
+      {who:'system', t:'00:02', d:'No event lost; trace context carried on the envelope so the consumer span links back to the original HTTP request', from:'tick', to:'tempo', kind:'metrics', sound:'authok'},
+    ],
+  },
+  payout: {
+    name:'Job completes → payout',
+    steps:[
+      {who:'driver', t:'00:00', d:'Driver completes the ticket', from:'driver', to:'tick', sound:'complete'},
+      {who:'system', t:'00:00', d:'ticket-svc publishes tickets.completed', from:'tick', to:'nats', kind:'evt', sound:'event'},
+      {who:'driver', t:'00:00', d:'Driver completes the job; dispatch-svc publishes jobs.completed', from:'disp', to:'nats', kind:'evt', badge:'jobs.completed', badgeKind:'info', sound:'event'},
+      {who:'system', t:'00:01', d:'payout-svc consumes jobs.completed and drafts a $0 payout', from:'nats', to:'pay', kind:'evt', sound:'event'},
+      {who:'admin', t:'00:02', d:'Admin sets the amount and marks the payout paid', from:'admin', to:'pay', sound:'click'},
+      {who:'driver', t:'00:02', d:'payouts.paid: driver gets an email or SMS', from:'notif', to:'driver', kind:'evt', sound:'push'},
+    ],
+  },
+  authoff: {
+    name:'Driver tries cross-tenant access (auth on)',
+    steps:[
+      {who:'driver', t:'00:00', d:'Driver D-04 calls GET /jobs?driver_id=D-99 (other driver)', from:'driver', to:'disp', badge:'attempt', badgeKind:'bad', sound:'click'},
+      {who:'system', t:'00:00', d:'auth.Verifier validates Keycloak JWT via JWKS', from:'kc', to:'disp', sound:'event'},
+      {who:'system', t:'00:00', d:'Handler.list rewrites driver_id → claims.sub (server-side scoping)', from:'disp', to:'pg', sound:'click'},
+      {who:'system', t:'00:00', d:'Repo returns only D-04 jobs', from:'disp', to:'driver', badge:'200 OK (own only)', badgeKind:'ok', sound:'authok'},
+      {who:'system', t:'00:00', d:'Metrics: truckwork_http_requests_total{route="/jobs",status="200"}++', from:'disp', to:'prom', kind:'metrics', sound:'ping'},
+    ],
+  },
+  oidcfail: {
+    name:'Auth on, OIDC discovery fails at boot',
+    steps:[
+      {who:'system', t:'00:00', d:'Service starts with auth.enabled=true', from:'disp', to:'kc', sound:'click'},
+      {who:'system', t:'00:00', d:'auth.NewVerifier hits Keycloak discovery endpoint', from:'disp', to:'kc', sound:'event'},
+      {who:'system', t:'00:00', d:'Still unreachable after about 75 s → exit', from:'kc', to:'disp', badge:'EXIT 1', badgeKind:'bad', sound:'error'},
+      {who:'admin',  t:'00:01', d:'Operator pages oncall; container restart loop', from:'admin', to:'disp', sound:'push'},
+      {who:'system', t:'00:02', d:'Keycloak recovers; service starts and serves traffic', from:'kc', to:'disp', badge:'ready', badgeKind:'ok', sound:'authok'},
+    ],
+  },
+  multipic: {
+    name:'Ticket capture: multi-photo upload',
+    steps:[
+      {who:'driver', t:'00:00', d:'Driver opens ticket form, captures 3 photos', from:'driver', to:'tick', sound:'capture'},
+      {who:'system', t:'00:00', d:'ticket-svc PUTs tickets/{tid}/{uuid}.jpg ×3 to MinIO', from:'tick', to:'minio', sound:'capture'},
+      {who:'system', t:'00:00', d:'photo_keys TEXT[] appended in Postgres (no bytes in PG)', from:'tick', to:'pg', sound:'click'},
+      {who:'admin',  t:'00:01', d:'Admin opens ticket; ticket-svc checks access', from:'admin', to:'tick', sound:'click'},
+      {who:'admin',  t:'00:01', d:'ticket-svc streams the photos from MinIO', from:'tick', to:'admin', badge:'streamed', badgeKind:'info', sound:'authok'},
+    ],
+  },
+};
+
+var scnInited = false, scnTimer=null, scnIdx=0, scnSpeed=1, scnKey='happy';
+
+function ensureScn(){
+  if (scnInited) return; scnInited=true;
+  buildScnPicker();
+  buildStage();
+  loadScn(scnKey);
+  document.getElementById('scnPlay').onclick = ()=>{ if(scnTimer){pauseScn();return;} playScn(); };
+  document.getElementById('scnRestart').onclick = ()=>{ pauseScn(); scnIdx=0; renderScn(); };
+  document.getElementById('scnStep').onclick = ()=>{ stepScn(); };
+  document.getElementById('scnSpeed').onclick = ()=>{
+    scnSpeed = scnSpeed===1 ? 2 : (scnSpeed===2 ? 0.5 : 1);
+    document.getElementById('scnSpeed').textContent = `Speed: ${scnSpeed}×`;
+  };
+}
+function buildScnPicker(){
+  const box = document.getElementById('scnPicker');
+  box.innerHTML='';
+  Object.entries(SCENARIOS).forEach(([k,s])=>{
+    const el=document.createElement('div');
+    el.className='scn-pick'+(k===scnKey?' active':'');
+    el.textContent=s.name; el.onclick=()=>{ scnKey=k; pauseScn(); scnIdx=0; loadScn(k); };
+    box.appendChild(el);
+  });
+}
+function loadScn(k){
+  buildScnPicker();
+  renderScn();
+}
+function renderScn(){
+  const tl = document.getElementById('timeline');
+  const s = SCENARIOS[scnKey];
+  tl.innerHTML='';
+  s.steps.forEach((step,i)=>{
+    const el=document.createElement('div');
+    el.className='step'+(i===scnIdx?' active':'');
+    const badge = step.badge ? `<span class="badge ${step.badgeKind||'info'}">${step.badge}</span>` : '';
+    el.innerHTML = `
+      <div class="ts">${step.t}</div>
+      <div class="desc"><span class="who ${step.who}">${step.who}</span>${step.d} ${badge}</div>
+      <div></div>`;
+    tl.appendChild(el);
+  });
+  tl.querySelectorAll('.step')[scnIdx]?.scrollIntoView({block:'center', behavior:'smooth'});
+  // Animate the current step's edge + play its notification sound
+  const step = s.steps[scnIdx];
+  if (step){
+    animateStage(step);
+    Sound.play(step.sound || (step.kind==='evt' ? 'event' : 'click'));
+  }
+}
+function stepScn(){
+  const s = SCENARIOS[scnKey];
+  scnIdx++;
+  if (scnIdx >= s.steps.length){ pauseScn(); scnIdx = s.steps.length-1; }
+  renderScn();
+}
+function playScn(){
+  document.getElementById('scnPlay').textContent = '⏸ Pause';
+  scnTimer = setInterval(()=>{
+    const s = SCENARIOS[scnKey];
+    if (scnIdx >= s.steps.length-1){ pauseScn(); return; }
+    scnIdx++; renderScn();
+  }, 1400/scnSpeed);
+}
+function pauseScn(){
+  if(scnTimer){clearInterval(scnTimer); scnTimer=null;}
+  document.getElementById('scnPlay').textContent = '▶ Play';
+}
+
+/* Stage: a compact mini-architecture for animations
+   Same three-group split as the main diagram. */
+const stageGroups = [
+  {kind:'ours', x:30,  y:8,   w:300, h:380, label:'Microservices'},
+  {kind:'oss',  x:340, y:8,   w:160, h:240, label:'Infra'},
+  {kind:'obs',  x:510, y:8,   w:160, h:340, label:'Observability'},
+];
+const stageNodes = [
+  {id:'cust',  label:'Customer',  x:40,  y:30,  w:130, h:40, kind:'ours'},
+  {id:'admin', label:'Admin',     x:40,  y:80,  w:130, h:40, kind:'ours'},
+  {id:'driver',label:'Driver',    x:40,  y:130, w:130, h:40, kind:'ours'},
+  {id:'gw',    label:'gateway',   x:40,  y:200, w:130, h:40, kind:'ours'},
+  {id:'disp',  label:'dispatch',  x:185, y:30,  w:140, h:40, kind:'ours'},
+  {id:'tick',  label:'ticket',    x:185, y:80,  w:140, h:40, kind:'ours'},
+  {id:'trk',   label:'tracking',  x:185, y:130, w:140, h:40, kind:'ours'},
+  {id:'inv',   label:'invoice',   x:185, y:180, w:140, h:40, kind:'ours'},
+  {id:'pay',   label:'payout',    x:185, y:230, w:140, h:40, kind:'ours'},
+  {id:'notif', label:'notif-svc', x:185, y:280, w:140, h:40, kind:'ours'},
+  {id:'pg',    label:'PostgreSQL',x:350, y:30,  w:140, h:40, kind:'oss'},
+  {id:'nats',  label:'NATS',      x:350, y:80,  w:140, h:40, kind:'oss'},
+  {id:'minio', label:'MinIO',     x:350, y:130, w:140, h:40, kind:'oss'},
+  {id:'kc',    label:'Keycloak',  x:350, y:180, w:140, h:40, kind:'oss'},
+  {id:'prom',  label:'Prometheus',x:520, y:30,  w:140, h:40, kind:'obs'},
+  {id:'loki',  label:'Loki',      x:520, y:80,  w:140, h:40, kind:'obs'},
+  {id:'graf',  label:'Grafana',   x:520, y:130, w:140, h:40, kind:'obs'},
+  {id:'vector',label:'Vector',    x:520, y:180, w:140, h:40, kind:'obs'},
+  {id:'otel',  label:'otel-coll', x:520, y:230, w:140, h:40, kind:'obs'},
+  {id:'tempo', label:'Tempo',     x:520, y:280, w:140, h:40, kind:'obs'},
+];
+function buildStage(){
+  const st = document.getElementById('stage');
+  st.innerHTML='';
+  const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('viewBox','0 0 700 400'); svg.setAttribute('id','stageSvg');
+  svg.innerHTML = `
+    <defs>
+      <linearGradient id="sg-ours" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#0369a1"/>
+      </linearGradient>
+      <linearGradient id="sg-oss" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#ef4444"/><stop offset="1" stop-color="#991b1b"/>
+      </linearGradient>
+      <linearGradient id="sg-obs" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#fbbf24"/><stop offset="1" stop-color="#b45309"/>
+      </linearGradient>
+    </defs>
+  `;
+  // group cluster boxes
+  stageGroups.forEach(grp=>{
+    const r = document.createElementNS('http://www.w3.org/2000/svg','rect');
+    r.setAttribute('x', grp.x); r.setAttribute('y', grp.y);
+    r.setAttribute('width', grp.w); r.setAttribute('height', grp.h);
+    r.setAttribute('rx', 6); r.setAttribute('ry', 6);
+    r.setAttribute('class','group-rect '+grp.kind);
+    svg.appendChild(r);
+    const t = document.createElementNS('http://www.w3.org/2000/svg','text');
+    t.setAttribute('x', grp.x + 10); t.setAttribute('y', grp.y - 2);
+    t.setAttribute('class','group-label '+grp.kind);
+    t.textContent = grp.label;
+    svg.appendChild(t);
+  });
+  stageNodes.forEach(n=>{
+    const g = document.createElementNS('http://www.w3.org/2000/svg','g');
+    g.setAttribute('transform',`translate(${n.x},${n.y})`);
+    g.setAttribute('data-id', n.id);
+    const r = document.createElementNS('http://www.w3.org/2000/svg','rect');
+    r.setAttribute('width',n.w); r.setAttribute('height',n.h);
+    r.setAttribute('rx',6); r.setAttribute('ry',6);
+    const fill = n.kind==='ours'?'url(#sg-ours)':(n.kind==='obs'?'url(#sg-obs)':'url(#sg-oss)');
+    const stroke = n.kind==='ours'?'#7dd3fc':(n.kind==='obs'?'#fcd34d':'#fca5a5');
+    r.setAttribute('fill', fill);
+    r.setAttribute('stroke', stroke);
+    r.setAttribute('opacity', .9);
+    g.appendChild(r);
+    const t = document.createElementNS('http://www.w3.org/2000/svg','text');
+    t.setAttribute('x', n.w/2); t.setAttribute('y', n.h/2 + 4);
+    t.setAttribute('text-anchor','middle');
+    t.setAttribute('fill','#fff'); t.setAttribute('font-size','12'); t.setAttribute('font-weight','600');
+    t.textContent = n.label;
+    g.appendChild(t);
+    svg.appendChild(g);
+  });
+  st.appendChild(svg);
+}
+function animateStage(step){
+  const svg = document.getElementById('stageSvg');
+  if (!svg) return;
+  const a = stageNodes.find(n=>n.id===step.from);
+  const b = stageNodes.find(n=>n.id===step.to);
+  if (!a||!b) return;
+  // highlight nodes
+  svg.querySelectorAll('rect').forEach(r=>r.setAttribute('opacity',.5));
+  svg.querySelector(`g[data-id="${a.id}"] rect`)?.setAttribute('opacity',1);
+  svg.querySelector(`g[data-id="${b.id}"] rect`)?.setAttribute('opacity',1);
+  // remove old animation
+  svg.querySelectorAll('.particle, .anim-edge').forEach(e=>e.remove());
+  const ax = a.x + a.w/2, ay = a.y + a.h/2;
+  const bx = b.x + b.w/2, by = b.y + b.h/2;
+  const mx = (ax+bx)/2, my = (ay+by)/2 + (Math.abs(ax-bx) > Math.abs(ay-by) ? -30 : 0);
+  const path = document.createElementNS('http://www.w3.org/2000/svg','path');
+  path.setAttribute('d', `M${ax},${ay} Q${mx},${my} ${bx},${by}`);
+  path.setAttribute('fill','none');
+  path.setAttribute('stroke', step.kind==='evt'?'#a78bfa' : (step.kind==='metrics' ? '#22c55e' : '#7aa2ff'));
+  path.setAttribute('stroke-width', 2);
+  path.setAttribute('stroke-dasharray', step.kind==='evt'?'4 4':(step.kind==='metrics'?'2 4':'0'));
+  path.setAttribute('class','anim-edge');
+  path.setAttribute('opacity',.85);
+  svg.appendChild(path);
+  // particle
+  const c = document.createElementNS('http://www.w3.org/2000/svg','circle');
+  c.setAttribute('r', 5); c.setAttribute('class','particle');
+  c.setAttribute('fill', step.kind==='evt'?'#c4b5fd' : (step.kind==='metrics' ? '#86efac' : '#bfdbfe'));
+  c.setAttribute('filter','drop-shadow(0 0 6px rgba(167,139,250,.7))');
+  svg.appendChild(c);
+  const len = path.getTotalLength();
+  let t0 = performance.now();
+  const dur = 900 / scnSpeed;
+  function tick(now){
+    const k = Math.min(1, (now-t0)/dur);
+    const p = path.getPointAtLength(len*k);
+    c.setAttribute('cx', p.x); c.setAttribute('cy', p.y);
+    if (k<1) requestAnimationFrame(tick);
+    else c.remove();
+  }
+  requestAnimationFrame(tick);
+}
+</script>
+</body>
+</html>

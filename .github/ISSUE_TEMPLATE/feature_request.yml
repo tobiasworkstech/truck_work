@@ -1,0 +1,50 @@
+name: Feature request
+description: Suggest a change or a new capability
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+    validations:
+      required: false
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - api-gateway
+        - dispatch-svc
+        - ticket-svc
+        - tracking-svc
+        - truck-svc
+        - invoice-svc
+        - payout-svc
+        - notification-svc
+        - web admin
+        - web customer
+        - mobile driver
+        - mobile customer
+        - deploy/observability
+        - docs
+    validations:
+      required: true
+  - type: input
+    id: fr
+    attributes:
+      label: Related FR.md ID
+      description: For example FEAT-01, if there is one.
+    validations:
+      required: false

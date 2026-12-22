@@ -1,0 +1,24 @@
+# Go
+*.exe
+*.test
+*.out
+/bin/
+/dist/
+**/dist/
+node_modules/
+*.tsbuildinfo
+*.log
+
+# Editor
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Local env
+.env
+.env.local
+
+# TLS material — never commit certs/keys (make tls-dev-cert writes here)
+deploy/tls/
+*.pem

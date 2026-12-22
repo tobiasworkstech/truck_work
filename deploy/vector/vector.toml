@@ -1,0 +1,49 @@
+# ─── Sources ─────────────────────────────────────────────────────────────────
+
+[sources.docker]
+type = "docker_logs"
+# Only this compose project — avoids picking up unrelated host containers.
+include_labels = ["com.docker.compose.project=truck_work"]
+
+# ─── Transforms ──────────────────────────────────────────────────────────────
+
+[transforms.enrich]
+type = "remap"
+inputs = ["docker"]
+source = '''
+  # Hoist compose service name so Loki label templates see {{ service }}.
+  .service = string!(.label."com.docker.compose.service")
+
+  # Best-effort JSON parse for slog structured lines.
+  # Go services emit: {"time":"…","level":"INFO","msg":"…", …}
+  parsed, err = parse_json(string!(.message))
+  if err == null && is_object(parsed) {
+    .level = if exists(parsed.level) { downcase(to_string!(parsed.level)) } else { "info" }
+    # Hoist trace_id/span_id to the top of the Vector event so the
+    # JSON-encoded Loki line contains an *unescaped* "trace_id":"<hex>"
+    # — that's what Grafana's Loki derivedField regex matches to render
+    # a clickable "View Trace" pill linking to Tempo.
+    if exists(parsed.trace_id) { .trace_id = parsed.trace_id }
+    if exists(parsed.span_id)  { .span_id  = parsed.span_id }
+  } else {
+    # Plain-text or non-JSON: use stream as a hint.
+    .level = if string!(.stream) == "stderr" { "warn" } else { "info" }
+  }
+'''
+
+# ─── Sinks ───────────────────────────────────────────────────────────────────
+
+[sinks.loki]
+type = "loki"
+inputs = ["enrich"]
+endpoint = "http://loki:3100"
+
+  [sinks.loki.encoding]
+  codec = "json"
+
+  # Loki labels — keep low cardinality; per-line detail lives in the log body.
+  [sinks.loki.labels]
+  service = "{{ service }}"
+  level   = "{{ level }}"
+  stream  = "{{ stream }}"
+  job     = "docker"

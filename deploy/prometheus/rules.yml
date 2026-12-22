@@ -1,0 +1,44 @@
+groups:
+  - name: truckwork.services
+    rules:
+      - alert: ServiceDown
+        expr: up{job=~".*-svc"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Service {{ $labels.job }} is down"
+          description: "{{ $labels.job }} has been unreachable for more than 1 minute."
+
+      - alert: HighHTTPErrorRate
+        expr: |
+          rate(truckwork_http_requests_total{status=~"5.."}[5m])
+          /
+          rate(truckwork_http_requests_total[5m]) > 0.05
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High 5xx rate on {{ $labels.service }} {{ $labels.route }}"
+          description: "Error rate is {{ humanizePercentage $value }} over the last 5 minutes."
+
+      - alert: SlowHTTPRequests
+        expr: |
+          histogram_quantile(0.95,
+            rate(truckwork_http_request_duration_ms_bucket[5m])
+          ) > 2000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "P95 latency above 2s on {{ $labels.service }} {{ $labels.route }}"
+          description: "P95 is {{ $value }}ms."
+
+      - alert: NATSPublishErrors
+        expr: rate(truckwork_nats_published_total{result="error"}[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "NATS publish errors on {{ $labels.service }}"
+          description: "Service {{ $labels.service }} is failing to publish to subject {{ $labels.subject }}."

@@ -1,0 +1,29 @@
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  batch:
+
+exporters:
+  # Keep a debug exporter for "is anything coming in?" smoke tests; logged
+  # at basic verbosity so it doesn't dwarf the container logs.
+  debug:
+    verbosity: basic
+  # Ship every span to Tempo. `tls.insecure` because both containers sit on
+  # the docker network — no TLS termination needed.
+  otlp/tempo:
+    endpoint: tempo:4317
+    tls:
+      insecure: true
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlp/tempo, debug]

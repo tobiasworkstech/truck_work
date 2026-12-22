@@ -1,0 +1,60 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Security problems must be reported privately, as described in SECURITY.md. Do not use this form for them."
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - api-gateway
+        - dispatch-svc
+        - ticket-svc
+        - tracking-svc
+        - truck-svc
+        - invoice-svc
+        - payout-svc
+        - notification-svc
+        - web admin
+        - web customer
+        - mobile driver
+        - mobile customer
+        - deploy/observability
+        - docs
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Commit or version
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: "Operating system, Docker, device or simulator, auth on or off"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Remove tokens, passwords and personal data first.
+    validations:
+      required: false

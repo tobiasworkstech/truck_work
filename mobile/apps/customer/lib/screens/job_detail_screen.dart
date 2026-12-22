@@ -1,0 +1,530 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:truck_work_core/truck_work_core.dart';
+
+import '../widgets/map_attribution.dart';
+
+final _jobProvider = FutureProvider.autoDispose.family<Job, String>((ref, id) {
+  return ref.watch(dispatchApiProvider).getJob(id);
+});
+
+final _historyProvider =
+    FutureProvider.autoDispose.family<List<TrackingLocation>, String>((ref, jobId) {
+  return ref.watch(trackingApiProvider).history(jobId);
+});
+
+/// Stream that re-fires the history every 10s while the consumer is alive.
+final _liveHistoryProvider = StreamProvider.autoDispose.family<List<TrackingLocation>, String>(
+  (ref, jobId) async* {
+    final api = ref.watch(trackingApiProvider);
+    while (true) {
+      try {
+        yield await api.history(jobId);
+      } catch (_) {
+        yield const <TrackingLocation>[];
+      }
+      await Future<void>.delayed(const Duration(seconds: 10));
+    }
+  },
+);
+
+/// Polls every 8s so the customer sees fresh photo + distance state as the
+/// driver progresses. Auto-cancels when the screen is dismissed.
+final _ticketProvider =
+    StreamProvider.autoDispose.family<Ticket?, String>((ref, jobId) async* {
+  final auth = ref.watch(authControllerProvider);
+  final api = ref.watch(ticketApiProvider);
+  while (true) {
+    try {
+      yield await api.findForJob(jobId, customerId: auth.subject);
+    } catch (_) {
+      yield null;
+    }
+    await Future<void>.delayed(const Duration(seconds: 8));
+  }
+});
+
+class CustomerJobDetailScreen extends ConsumerWidget {
+  const CustomerJobDetailScreen({required this.jobId, super.key});
+  final String jobId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final jobAsync = ref.watch(_jobProvider(jobId));
+    final pings = ref.watch(_liveHistoryProvider(jobId)).valueOrNull ??
+        ref.watch(_historyProvider(jobId)).valueOrNull ??
+        const <TrackingLocation>[];
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Job detail'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            onPressed: () {
+              ref.invalidate(_jobProvider(jobId));
+              ref.invalidate(_historyProvider(jobId));
+            },
+          ),
+        ],
+      ),
+      body: jobAsync.when(
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (e, _) => Center(child: Text('Failed to load job: $e')),
+        data: (job) {
+          final ticket = ref.watch(_ticketProvider(jobId)).valueOrNull;
+          final authToken = ref.watch(authControllerProvider).token;
+          return _Body(
+            job: job,
+            pings: pings,
+            ticket: ticket,
+            authToken: authToken,
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _Body extends StatelessWidget {
+  const _Body({
+    required this.job,
+    required this.pings,
+    this.ticket,
+    this.authToken,
+  });
+  final Job job;
+  final List<TrackingLocation> pings;
+  final Ticket? ticket;
+  final String? authToken;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final markers = <Marker>[];
+    final polylinePoints = <LatLng>[];
+
+    if (job.pickupLat != null && job.pickupLng != null) {
+      markers.add(_marker(LatLng(job.pickupLat!, job.pickupLng!), Colors.green, 'P'));
+    }
+    if (job.dropoffLat != null && job.dropoffLng != null) {
+      markers.add(_marker(LatLng(job.dropoffLat!, job.dropoffLng!), Colors.red, 'D'));
+    }
+    for (final p in pings) {
+      polylinePoints.add(LatLng(p.latitude, p.longitude));
+    }
+    if (pings.isNotEmpty) {
+      final last = pings.last;
+      markers.add(_marker(LatLng(last.latitude, last.longitude), theme.colorScheme.primary, '🚚'));
+    }
+
+    final center = _pickCenter(job, pings);
+
+    return Column(
+      children: [
+        _StatusHeader(
+          job: job,
+          lastPing: pings.isEmpty ? null : pings.last,
+        ),
+        SizedBox(
+          height: 280,
+          child: FlutterMap(
+            options: MapOptions(initialCenter: center, initialZoom: 12),
+            children: [
+              TileLayer(
+                // OpenStreetMap's standard tiles need no key but are for
+                // light use only: https://operations.osmfoundation.org/policies/tiles/
+                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                userAgentPackageName: 'com.tobiasworkstech.truck_work_customer',
+                maxZoom: 19,
+              ),
+              if (polylinePoints.length > 1)
+                PolylineLayer(polylines: [
+                  Polyline(
+                    points: polylinePoints,
+                    strokeWidth: 4,
+                    color: theme.colorScheme.primary.withValues(alpha: 0.7),
+                  ),
+                ]),
+              MarkerLayer(markers: markers),
+              const MapAttribution(),
+            ],
+          ),
+        ),
+        if (ticket != null)
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: _TicketPanel(ticket: ticket!, authToken: authToken),
+            ),
+          )
+        else
+          Expanded(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(
+                  'No ticket yet — the driver hasn\'t started this trip.',
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  static LatLng _pickCenter(Job j, List<TrackingLocation> pings) {
+    if (pings.isNotEmpty) return LatLng(pings.last.latitude, pings.last.longitude);
+    if (j.pickupLat != null && j.pickupLng != null) return LatLng(j.pickupLat!, j.pickupLng!);
+    if (j.dropoffLat != null && j.dropoffLng != null) return LatLng(j.dropoffLat!, j.dropoffLng!);
+    return const LatLng(41.8781, -87.6298); // Chicago — matches the k6 demo default
+  }
+
+  static Marker _marker(LatLng pos, Color color, String label) => Marker(
+        point: pos,
+        width: 36,
+        height: 36,
+        child: Container(
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.9),
+            shape: BoxShape.circle,
+            border: Border.all(color: Colors.white, width: 2),
+          ),
+          alignment: Alignment.center,
+          child: Text(label, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        ),
+      );
+}
+
+class _TicketPanel extends StatelessWidget {
+  const _TicketPanel({required this.ticket, this.authToken});
+  final Ticket ticket;
+  final String? authToken;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final miles = ticket.routeDistanceMiles;
+    final duration = ticket.routeDurationLabel;
+    final completed = ticket.status == TicketStatus.completed;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Text('Trip ticket', style: theme.textTheme.titleMedium),
+            const SizedBox(width: 12),
+            StatusBadge.ticket(ticket.status),
+            const Spacer(),
+            if (completed && ticket.completedAt != null)
+              Text(
+                'Completed ${_relTimeShort(ticket.completedAt!.toLocal())}',
+                style: theme.textTheme.bodySmall,
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        if (miles != null || duration != null)
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              children: [
+                if (miles != null) ...[
+                  Icon(Icons.straighten, size: 18, color: theme.colorScheme.primary),
+                  const SizedBox(width: 6),
+                  Text('${miles.toStringAsFixed(1)} mi',
+                      style: theme.textTheme.titleMedium),
+                ],
+                if (miles != null && duration != null) const SizedBox(width: 16),
+                if (duration != null) ...[
+                  Icon(Icons.schedule, size: 18, color: theme.colorScheme.primary),
+                  const SizedBox(width: 6),
+                  Text(duration, style: theme.textTheme.titleMedium),
+                ],
+              ],
+            ),
+          ),
+        const SizedBox(height: 16),
+        Text('Photos (${ticket.photoUrls.length})', style: theme.textTheme.titleSmall),
+        const SizedBox(height: 8),
+        if (ticket.photoUrls.isEmpty)
+          Text(
+            'No photos uploaded yet.',
+            style: theme.textTheme.bodySmall,
+          )
+        else
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 3,
+              mainAxisSpacing: 8,
+              crossAxisSpacing: 8,
+            ),
+            itemCount: ticket.photoUrls.length,
+            itemBuilder: (_, i) => _CustomerAuthedNetworkImage(
+              url: ticket.photoUrls[i],
+              bearer: authToken,
+            ),
+          ),
+        if (ticket.notes != null && ticket.notes!.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          Text('Driver notes', style: theme.textTheme.titleSmall),
+          const SizedBox(height: 4),
+          Text(ticket.notes!, style: theme.textTheme.bodyMedium),
+        ],
+      ],
+    );
+  }
+
+  static String _relTimeShort(DateTime t) {
+    final mins = DateTime.now().difference(t).inMinutes;
+    if (mins < 1) return 'just now';
+    if (mins < 60) return '${mins}m ago';
+    final h = mins ~/ 60;
+    return '${h}h ago';
+  }
+}
+
+class _CustomerAuthedNetworkImage extends StatefulWidget {
+  const _CustomerAuthedNetworkImage({required this.url, required this.bearer});
+  final String url;
+  final String? bearer;
+
+  @override
+  State<_CustomerAuthedNetworkImage> createState() => _CustomerAuthedNetworkImageState();
+}
+
+class _CustomerAuthedNetworkImageState extends State<_CustomerAuthedNetworkImage> {
+  late final Future<List<int>> _bytes = _load();
+
+  Future<List<int>> _load() async {
+    final client = HttpClient();
+    final uri = Uri.parse(widget.url);
+    final req = await client.getUrl(uri);
+    if (widget.bearer != null && widget.bearer!.isNotEmpty) {
+      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer ${widget.bearer}');
+    }
+    final res = await req.close();
+    final out = <int>[];
+    await for (final chunk in res) {
+      out.addAll(chunk);
+    }
+    return out;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<int>>(
+      future: _bytes,
+      builder: (_, snap) {
+        if (snap.connectionState != ConnectionState.done) {
+          return const ColoredBox(color: Color(0x11000000));
+        }
+        if (snap.hasError || snap.data == null) {
+          return const ColoredBox(color: Color(0x22FF0000), child: Icon(Icons.broken_image));
+        }
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: Image.memory(Uint8List.fromList(snap.data!), fit: BoxFit.cover),
+        );
+      },
+    );
+  }
+}
+
+class _StatusHeader extends StatelessWidget {
+  const _StatusHeader({
+    required this.job,
+    required this.lastPing,
+  });
+  final Job job;
+  final TrackingLocation? lastPing;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final pinged = lastPing == null
+        ? 'Not yet — waiting for driver to start'
+        : 'Last update ${_relTime(lastPing!.pingedAt.toLocal())} ago';
+
+    final accent = _statusAccent(theme, job.status);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerLowest,
+        border: Border(bottom: BorderSide(color: theme.colorScheme.outlineVariant)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              StatusBadge.job(job.status),
+              const Spacer(),
+              if (job.scheduledAt != null)
+                Text(
+                  _fmtSchedule(job.scheduledAt!),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          _addressRow(theme, Icons.upload_outlined, 'PICKUP', job.pickupAddress, job.pickupLat, job.pickupLng, accent),
+          Padding(
+            padding: const EdgeInsets.only(left: 9, top: 2, bottom: 2),
+            child: Container(width: 2, height: 14, color: theme.colorScheme.outlineVariant),
+          ),
+          _addressRow(theme, Icons.flag_outlined, 'DROPOFF', job.dropoffAddress, job.dropoffLat, job.dropoffLng, accent),
+          const SizedBox(height: 12),
+          Divider(height: 1, color: theme.colorScheme.outlineVariant),
+          const SizedBox(height: 10),
+          if (job.customerId != null)
+            _personRow(theme, Icons.business_outlined, 'Customer', job.customerLabel),
+          if (job.driverId != null) ...[
+            const SizedBox(height: 6),
+            _personRow(theme, Icons.local_shipping_outlined, 'Driver', job.driverLabel),
+          ],
+          const SizedBox(height: 10),
+          Row(children: [
+            Icon(
+              lastPing == null ? Icons.gps_off : Icons.gps_fixed,
+              size: 14,
+              color: lastPing == null
+                  ? theme.colorScheme.onSurfaceVariant
+                  : theme.colorScheme.primary,
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                pinged,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ]),
+        ],
+      ),
+    );
+  }
+
+  static Widget _addressRow(ThemeData theme, IconData icon, String label, String? address, double? lat, double? lng, Color accent) {
+    final hasCoords = lat != null && lng != null;
+    final row = Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 20,
+          height: 20,
+          decoration: BoxDecoration(color: accent.withValues(alpha: 0.12), shape: BoxShape.circle),
+          alignment: Alignment.center,
+          child: Icon(icon, size: 12, color: accent),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                  letterSpacing: 0.6,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 1),
+              Text(address ?? '—', style: theme.textTheme.bodyMedium),
+            ],
+          ),
+        ),
+        if (hasCoords)
+          Padding(
+            padding: const EdgeInsets.only(left: 6, top: 2),
+            child: Icon(Icons.open_in_new, size: 14, color: accent),
+          ),
+      ],
+    );
+    if (!hasCoords) return row;
+    return InkWell(
+      onTap: () => launchMapsForCoord(lat: lat, lng: lng, label: address),
+      borderRadius: BorderRadius.circular(6),
+      child: Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: row),
+    );
+  }
+
+  static Widget _personRow(ThemeData theme, IconData icon, String label, String name) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Icon(icon, size: 14, color: theme.colorScheme.onSurfaceVariant),
+        const SizedBox(width: 8),
+        Text(
+          '$label  ',
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+            letterSpacing: 0.4,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        Expanded(
+          child: Text(
+            name,
+            style: theme.textTheme.bodySmall,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
+    );
+  }
+
+  static Color _statusAccent(ThemeData theme, JobStatus s) => switch (s) {
+        JobStatus.offered => Colors.orange.shade700,
+        JobStatus.accepted => theme.colorScheme.primary,
+        JobStatus.enRoute => theme.colorScheme.tertiary,
+        JobStatus.onSite => theme.colorScheme.secondary,
+        JobStatus.enRouteDropoff => theme.colorScheme.tertiary,
+        JobStatus.completed => Colors.green.shade700,
+        _ => theme.colorScheme.outline,
+      };
+
+  static String _fmtSchedule(DateTime t) {
+    final local = t.toLocal();
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final tDay = DateTime(local.year, local.month, local.day);
+    final diff = tDay.difference(today).inDays;
+    String two(int n) => n.toString().padLeft(2, '0');
+    final hm = '${two(local.hour)}:${two(local.minute)}';
+    if (diff == 0) return 'Today · $hm';
+    if (diff == 1) return 'Tomorrow · $hm';
+    if (diff == -1) return 'Yesterday · $hm';
+    return '${local.year}-${two(local.month)}-${two(local.day)} · $hm';
+  }
+
+  static String _relTime(DateTime t) {
+    final secs = DateTime.now().difference(t).inSeconds;
+    if (secs < 60) return '${secs}s';
+    final mins = secs ~/ 60;
+    if (mins < 60) return '${mins}m';
+    return '${mins ~/ 60}h${mins % 60}m';
+  }
+}

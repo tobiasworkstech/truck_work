@@ -1,0 +1,516 @@
+{
+  "uid": "business-overview",
+  "title": "Truck Work \u2014 Business Overview",
+  "description": "All KPIs from the shared truckwork DB via the SELECT-only grafana_ro role. $ds_pg switches the backend; $customer / $driver / $status / $window filter rows. 'All' for any filter maps to the regex '.+' so a single SQL stays valid.",
+  "tags": [
+    "truckwork",
+    "business",
+    "postgres"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "refresh": "30s",
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "ds_pg",
+        "label": "Postgres",
+        "type": "datasource",
+        "query": "postgres",
+        "current": {
+          "text": "Postgres",
+          "value": "Postgres"
+        },
+        "hide": 2
+      },
+      {
+        "name": "customer",
+        "label": "Customer",
+        "type": "query",
+        "datasource": {
+          "type": "postgres",
+          "uid": "${ds_pg}"
+        },
+        "query": "SELECT 'All' AS __text, '.+' AS __value UNION ALL SELECT name AS __text, id::text AS __value FROM customers ORDER BY 1",
+        "refresh": 2,
+        "current": {
+          "text": "All",
+          "value": ".+"
+        },
+        "includeAll": false,
+        "multi": false
+      },
+      {
+        "name": "driver",
+        "label": "Driver",
+        "type": "query",
+        "datasource": {
+          "type": "postgres",
+          "uid": "${ds_pg}"
+        },
+        "query": "SELECT 'All' AS __text, '.+' AS __value UNION ALL SELECT name AS __text, id::text AS __value FROM drivers ORDER BY 1",
+        "refresh": 2,
+        "current": {
+          "text": "All",
+          "value": ".+"
+        },
+        "includeAll": false,
+        "multi": false
+      },
+      {
+        "name": "status",
+        "label": "Job status",
+        "type": "query",
+        "datasource": {
+          "type": "postgres",
+          "uid": "${ds_pg}"
+        },
+        "query": "SELECT 'All' AS __text, '.+' AS __value UNION ALL SELECT DISTINCT status AS __text, status AS __value FROM jobs ORDER BY 1",
+        "refresh": 2,
+        "current": {
+          "text": "All",
+          "value": ".+"
+        },
+        "includeAll": false,
+        "multi": false
+      },
+      {
+        "name": "window",
+        "label": "Window (days)",
+        "type": "custom",
+        "query": "1, 7, 30, 90",
+        "current": {
+          "text": "7",
+          "value": "7"
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Total jobs",
+      "type": "stat",
+      "datasource": {
+        "type": "postgres",
+        "uid": "${ds_pg}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawSql": "SELECT count(*) AS value FROM jobs WHERE customer_id::text ~ '$customer' AND (driver_id::text ~ '$driver' OR driver_id IS NULL) AND status ~ '$status'"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "noValue": "0"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "title": "Active jobs (accepted / en_route / on_site)",
+      "type": "stat",
+      "datasource": {
+        "type": "postgres",
+        "uid": "${ds_pg}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 4,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawSql": "SELECT count(*) AS value FROM jobs WHERE status IN ('accepted','en_route','on_site') AND customer_id::text ~ '$customer' AND (driver_id::text ~ '$driver' OR driver_id IS NULL)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          },
+          "noValue": "0"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "title": "Completed jobs",
+      "type": "stat",
+      "datasource": {
+        "type": "postgres",
+        "uid": "${ds_pg}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 8,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawSql": "SELECT count(*) AS value FROM jobs WHERE status = 'completed' AND customer_id::text ~ '$customer' AND (driver_id::text ~ '$driver' OR driver_id IS NULL)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "purple"
+          },
+          "noValue": "0"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "title": "Drivers",
+      "type": "stat",
+      "datasource": {
+        "type": "postgres",
+        "uid": "${ds_pg}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 12,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawSql": "SELECT count(*) AS value FROM drivers WHERE id::text ~ '$driver'"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "title": "Customers",
+      "type": "stat",
+      "datasource": {
+        "type": "postgres",
+        "uid": "${ds_pg}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 16,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawSql": "SELECT count(*) AS value FROM customers WHERE id::text ~ '$customer'"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "title": "Outstanding A/R (USD)",
+      "type": "stat",
+      "datasource": {
+        "type": "postgres",
+        "uid": "${ds_pg}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 20,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawSql": "SELECT COALESCE(SUM(amount), 0)::float AS value FROM invoices WHERE status <> 'paid' AND customer_id::text ~ '$customer'"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "orange"
+          },
+          "noValue": "0"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "title": "Jobs by status",
+      "type": "piechart",
+      "datasource": {
+        "type": "postgres",
+        "uid": "${ds_pg}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawSql": "SELECT status, count(*) AS c FROM jobs WHERE customer_id::text ~ '$customer' AND (driver_id::text ~ '$driver' OR driver_id IS NULL) AND status ~ '$status' GROUP BY status ORDER BY c DESC"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": true,
+          "fields": "/^c$/"
+        },
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "values": [
+            "value",
+            "percent"
+          ]
+        }
+      }
+    },
+    {
+      "id": 11,
+      "title": "Tickets by status",
+      "type": "piechart",
+      "datasource": {
+        "type": "postgres",
+        "uid": "${ds_pg}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawSql": "SELECT t.status, count(*) AS c FROM tickets t JOIN jobs j ON j.id = t.job_id WHERE j.customer_id::text ~ '$customer' AND t.driver_id::text ~ '$driver' GROUP BY t.status ORDER BY c DESC"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": true,
+          "fields": "/^c$/"
+        },
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "values": [
+            "value",
+            "percent"
+          ]
+        }
+      }
+    },
+    {
+      "id": 12,
+      "title": "Invoice $ by status",
+      "type": "barchart",
+      "datasource": {
+        "type": "postgres",
+        "uid": "${ds_pg}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawSql": "SELECT status, COALESCE(SUM(amount), 0)::float AS amount FROM invoices WHERE customer_id::text ~ '$customer' GROUP BY status ORDER BY amount DESC"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD"
+        }
+      }
+    },
+    {
+      "id": 20,
+      "title": "Jobs completed per day (last $window d)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "postgres",
+        "uid": "${ds_pg}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 12
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawSql": "SELECT date_trunc('day', updated_at) AS time, count(*) AS \"completed jobs\" FROM jobs WHERE status = 'completed' AND updated_at >= now() - ($window || ' days')::interval AND customer_id::text ~ '$customer' AND (driver_id::text ~ '$driver' OR driver_id IS NULL) GROUP BY 1 ORDER BY 1"
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "title": "Invoice & payout $ created per day (last $window d)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "postgres",
+        "uid": "${ds_pg}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 12
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawSql": "SELECT date_trunc('day', created_at) AS time, SUM(amount)::float AS \"invoices\" FROM invoices WHERE created_at >= now() - ($window || ' days')::interval AND customer_id::text ~ '$customer' GROUP BY 1 ORDER BY 1"
+        },
+        {
+          "refId": "B",
+          "format": "time_series",
+          "rawSql": "SELECT date_trunc('day', created_at) AS time, SUM(amount)::float AS \"payouts\" FROM payouts WHERE created_at >= now() - ($window || ' days')::interval AND driver_id::text ~ '$driver' GROUP BY 1 ORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD"
+        }
+      }
+    },
+    {
+      "id": 30,
+      "title": "Driver leaderboard \u2014 completed jobs",
+      "type": "table",
+      "datasource": {
+        "type": "postgres",
+        "uid": "${ds_pg}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 20
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawSql": "SELECT d.name AS driver, count(*) FILTER (WHERE j.status = 'completed') AS completed, count(*) FILTER (WHERE j.status IN ('accepted','en_route','on_site')) AS in_flight, COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'paid'), 0)::float AS paid_usd FROM drivers d LEFT JOIN jobs j ON j.driver_id = d.id LEFT JOIN payouts p ON p.driver_id = d.id WHERE d.id::text ~ '$driver' GROUP BY d.id, d.name ORDER BY completed DESC"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "paid_usd"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 31,
+      "title": "Notifications sent (last $window d)",
+      "type": "table",
+      "datasource": {
+        "type": "postgres",
+        "uid": "${ds_pg}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 20
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawSql": "SELECT channel, count(*) AS sent FROM notification_log WHERE created_at >= now() - ($window || ' days')::interval GROUP BY channel ORDER BY sent DESC"
+        }
+      ]
+    },
+    {
+      "id": 40,
+      "title": "Recent jobs (last 20)",
+      "type": "table",
+      "datasource": {
+        "type": "postgres",
+        "uid": "${ds_pg}"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 28
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawSql": "SELECT j.created_at AS created, j.status, c.name AS customer, COALESCE(d.name, '\u2014') AS driver, j.pickup, j.dropoff, j.scheduled_at FROM jobs j JOIN customers c ON c.id = j.customer_id LEFT JOIN drivers d ON d.id = j.driver_id WHERE j.customer_id::text ~ '$customer' AND (j.driver_id::text ~ '$driver' OR j.driver_id IS NULL) AND j.status ~ '$status' ORDER BY j.created_at DESC LIMIT 20"
+        }
+      ]
+    }
+  ]
+}

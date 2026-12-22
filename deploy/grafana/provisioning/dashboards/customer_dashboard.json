@@ -1,0 +1,288 @@
+{
+  "uid": "truck-work-customer",
+  "title": "Truck Work — Customer Dashboard",
+  "description": "Per-customer drill-in. Pick a customer from the combobox; every panel filters to their jobs, invoices, tickets, notifications, and (via trace_id links in logs) their distributed traces.",
+  "tags": ["truckwork", "customer"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "refresh": "30s",
+  "time": { "from": "now-7d", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "ds_pg",
+        "label": "Postgres",
+        "type": "datasource",
+        "query": "postgres",
+        "hide": 2,
+        "current": { "text": "Postgres", "value": "Postgres" }
+      },
+      {
+        "name": "ds_prom",
+        "label": "Prometheus",
+        "type": "datasource",
+        "query": "prometheus",
+        "hide": 2,
+        "current": { "text": "Prometheus", "value": "Prometheus" }
+      },
+      {
+        "name": "ds_loki",
+        "label": "Loki",
+        "type": "datasource",
+        "query": "loki",
+        "hide": 2,
+        "current": { "text": "Loki", "value": "Loki" }
+      },
+      {
+        "name": "ds_tempo",
+        "label": "Tempo",
+        "type": "datasource",
+        "query": "tempo",
+        "hide": 2,
+        "current": { "text": "Tempo", "value": "Tempo" }
+      },
+      {
+        "name": "customer",
+        "label": "Customer",
+        "type": "query",
+        "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+        "query": "SELECT name AS __text, id::text AS __value FROM customers ORDER BY name",
+        "refresh": 2,
+        "includeAll": false,
+        "multi": false,
+        "sort": 1
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 100,
+      "type": "row",
+      "title": "Headline — customer = $customer",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 }
+    },
+    {
+      "id": 1,
+      "title": "Customer",
+      "type": "stat",
+      "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 1 },
+      "targets": [ { "refId": "A", "format": "table", "rawSql": "SELECT name FROM customers WHERE id = '$customer'::uuid" } ],
+      "options": { "textMode": "value", "colorMode": "background", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "/.*/", "values": false } },
+      "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "blue" } } }
+    },
+    {
+      "id": 2,
+      "title": "Total jobs",
+      "type": "stat",
+      "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+      "gridPos": { "h": 4, "w": 3, "x": 6, "y": 1 },
+      "targets": [ { "refId": "A", "format": "table", "rawSql": "SELECT count(*) AS v FROM jobs WHERE customer_id = '$customer'::uuid" } ],
+      "fieldConfig": { "defaults": { "noValue": "0" } }
+    },
+    {
+      "id": 3,
+      "title": "In flight",
+      "type": "stat",
+      "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+      "gridPos": { "h": 4, "w": 3, "x": 9, "y": 1 },
+      "targets": [ { "refId": "A", "format": "table", "rawSql": "SELECT count(*) AS v FROM jobs WHERE customer_id = '$customer'::uuid AND status IN ('accepted','en_route','on_site','en_route_dropoff')" } ],
+      "fieldConfig": { "defaults": { "noValue": "0", "color": { "mode": "fixed", "fixedColor": "green" } } }
+    },
+    {
+      "id": 4,
+      "title": "Completed",
+      "type": "stat",
+      "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+      "gridPos": { "h": 4, "w": 3, "x": 12, "y": 1 },
+      "targets": [ { "refId": "A", "format": "table", "rawSql": "SELECT count(*) AS v FROM jobs WHERE customer_id = '$customer'::uuid AND status = 'completed'" } ],
+      "fieldConfig": { "defaults": { "noValue": "0", "color": { "mode": "fixed", "fixedColor": "purple" } } }
+    },
+    {
+      "id": 5,
+      "title": "A/R outstanding",
+      "type": "stat",
+      "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+      "gridPos": { "h": 4, "w": 3, "x": 15, "y": 1 },
+      "targets": [ { "refId": "A", "format": "table", "rawSql": "SELECT COALESCE(SUM(amount),0)::float AS v FROM invoices WHERE customer_id = '$customer'::uuid AND status <> 'paid'" } ],
+      "fieldConfig": { "defaults": { "noValue": "0", "unit": "currencyUSD", "color": { "mode": "fixed", "fixedColor": "orange" } } }
+    },
+    {
+      "id": 6,
+      "title": "Total invoiced",
+      "type": "stat",
+      "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+      "gridPos": { "h": 4, "w": 3, "x": 18, "y": 1 },
+      "targets": [ { "refId": "A", "format": "table", "rawSql": "SELECT COALESCE(SUM(amount),0)::float AS v FROM invoices WHERE customer_id = '$customer'::uuid" } ],
+      "fieldConfig": { "defaults": { "noValue": "0", "unit": "currencyUSD" } }
+    },
+    {
+      "id": 7,
+      "title": "Notifications 24h",
+      "type": "stat",
+      "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+      "gridPos": { "h": 4, "w": 3, "x": 21, "y": 1 },
+      "targets": [ { "refId": "A", "format": "table", "rawSql": "SELECT count(*) AS v FROM notification_log WHERE recipient_id IN (SELECT unnest(ARRAY[sub::text, email, phone]) FROM contact_info WHERE sub::text = '$customer') AND created_at >= now() - interval '24 hours'" } ],
+      "fieldConfig": { "defaults": { "noValue": "0" } }
+    },
+    {
+      "id": 200,
+      "type": "row",
+      "title": "Breakdown",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 5 }
+    },
+    {
+      "id": 10,
+      "title": "Jobs by status",
+      "type": "piechart",
+      "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 6 },
+      "targets": [
+        { "refId": "A", "format": "table", "rawSql": "SELECT status, count(*) AS c FROM jobs WHERE customer_id = '$customer'::uuid GROUP BY status ORDER BY c DESC" }
+      ],
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "values": true, "fields": "/^c$/" },
+        "legend": { "displayMode": "table", "placement": "right", "values": ["value", "percent"] }
+      }
+    },
+    {
+      "id": 11,
+      "title": "Invoices by status",
+      "type": "piechart",
+      "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 6 },
+      "targets": [
+        { "refId": "A", "format": "table", "rawSql": "SELECT status, count(*) AS c FROM invoices WHERE customer_id = '$customer'::uuid GROUP BY status ORDER BY c DESC" }
+      ],
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "values": true, "fields": "/^c$/" },
+        "legend": { "displayMode": "table", "placement": "right", "values": ["value", "percent"] }
+      }
+    },
+    {
+      "id": 12,
+      "title": "Jobs created per day",
+      "type": "timeseries",
+      "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 6 },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawSql": "SELECT date_trunc('day', created_at) AS time, count(*)::int AS \"jobs\" FROM jobs WHERE customer_id = '$customer'::uuid AND $__timeFilter(created_at) GROUP BY 1 ORDER BY 1"
+        }
+      ],
+      "fieldConfig": { "defaults": { "custom": { "drawStyle": "bars", "fillOpacity": 80 } } }
+    },
+    {
+      "id": 300,
+      "type": "row",
+      "title": "Recent activity",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 14 }
+    },
+    {
+      "id": 20,
+      "title": "Recent jobs",
+      "type": "table",
+      "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+      "gridPos": { "h": 10, "w": 12, "x": 0, "y": 15 },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawSql": "SELECT j.created_at AS created, j.status, j.pickup, j.dropoff, COALESCE(d.name, '—') AS driver FROM jobs j LEFT JOIN drivers d ON d.id = j.driver_id WHERE j.customer_id = '$customer'::uuid ORDER BY j.created_at DESC LIMIT 25"
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "title": "Recent invoices",
+      "type": "table",
+      "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+      "gridPos": { "h": 10, "w": 12, "x": 12, "y": 15 },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawSql": "SELECT id, amount, status, created_at AS created FROM invoices WHERE customer_id = '$customer'::uuid ORDER BY created_at DESC LIMIT 25"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "amount" }, "properties": [ { "id": "unit", "value": "currencyUSD" } ] }
+        ]
+      }
+    },
+    {
+      "id": 22,
+      "title": "Recent tickets",
+      "type": "table",
+      "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 25 },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawSql": "SELECT t.created_at AS created, t.status, t.notes, COALESCE(d.name, '—') AS driver FROM tickets t LEFT JOIN drivers d ON d.id = t.driver_id WHERE t.customer_id = '$customer'::uuid ORDER BY t.created_at DESC LIMIT 25"
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "title": "Recent notifications",
+      "type": "table",
+      "datasource": { "type": "postgres", "uid": "${ds_pg}" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 25 },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawSql": "SELECT created_at AS sent, channel, subject FROM notification_log WHERE recipient_id IN (SELECT unnest(ARRAY[sub::text, email, phone]) FROM contact_info WHERE sub::text = '$customer') ORDER BY created_at DESC LIMIT 25"
+        }
+      ]
+    },
+    {
+      "id": 400,
+      "type": "row",
+      "title": "Logs & traces — links land in Tempo via trace_id derivedField",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 33 }
+    },
+    {
+      "id": 30,
+      "title": "Log lines mentioning this customer",
+      "type": "logs",
+      "datasource": { "type": "loki", "uid": "${ds_loki}" },
+      "gridPos": { "h": 10, "w": 24, "x": 0, "y": 34 },
+      "targets": [
+        { "refId": "A", "expr": "{service=~\".+\"} |= \"$customer\"", "maxLines": 200 }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true
+      }
+    },
+    {
+      "id": 31,
+      "title": "Traces touching this customer (TraceQL body search)",
+      "type": "table",
+      "datasource": { "type": "tempo", "uid": "${ds_tempo}" },
+      "gridPos": { "h": 10, "w": 24, "x": 0, "y": 44 },
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "traceql",
+          "query": "{ span.customer_id = \"$customer\" || resource.service.name = \"dispatch-svc\" && span.http.target =~ \".*$customer.*\" }",
+          "limit": 20
+        }
+      ]
+    }
+  ]
+}
