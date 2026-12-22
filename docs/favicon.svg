@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="TobiasWorks Tech logo">
+  <defs>
+    <linearGradient id="tealFace" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6FFFE9"/>
+      <stop offset="0.35" stop-color="#5BC0BE"/>
+      <stop offset="1" stop-color="#3FA7A5"/>
+    </linearGradient>
+  </defs>
+
+  <!-- badge -->
+  <circle cx="128" cy="128" r="124" fill="#0B1E2D"/>
+  <circle cx="128" cy="128" r="121" fill="none" stroke="#5BC0BE" stroke-width="5"/>
+  <circle cx="128" cy="128" r="106" fill="none" stroke="#3A506B" stroke-width="2" stroke-dasharray="5 7"/>
+
+  <!-- circuit traces -->
+  <g stroke="#5BC0BE" stroke-width="2.5" fill="none" opacity="0.85">
+    <path d="M128 30 v16"/>
+    <path d="M128 226 v-16"/>
+    <path d="M36 128 h18"/>
+    <path d="M220 128 h-18"/>
+    <path d="M63 63 l13 13"/>
+    <path d="M193 63 l-13 13"/>
+    <path d="M63 193 l13 -13"/>
+    <path d="M193 193 l-13 -13"/>
+  </g>
+  <g fill="#6FFFE9">
+    <circle cx="128" cy="50" r="4"/>
+    <circle cx="128" cy="206" r="4"/>
+    <circle cx="58" cy="128" r="4"/>
+    <circle cx="198" cy="128" r="4"/>
+    <rect x="72" y="72" width="8" height="8" rx="1.5"/>
+    <rect x="176" y="72" width="8" height="8" rx="1.5"/>
+    <rect x="72" y="176" width="8" height="8" rx="1.5"/>
+    <rect x="176" y="176" width="8" height="8" rx="1.5"/>
+  </g>
+
+  <!-- T monogram with depth -->
+  <path d="M85 83 h96 v26 h-34 v74 h-28 v-74 h-34 z" fill="#14324A" transform="translate(5,5)"/>
+  <path d="M85 83 h96 v26 h-34 v74 h-28 v-74 h-34 z" fill="url(#tealFace)"/>
+  <path d="M85 83 h96 v6 h-96 z" fill="#6FFFE9" opacity="0.9"/>
+</svg>

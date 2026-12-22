@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Digital haul tickets and proof of delivery | Truck Work</title>
+<meta name="description" content="How Truck Work, a self-hosted open source system, records haul tickets: pickup and delivery photos, driver notes, route estimate, invoice PDF, and its limits.">
+<link rel="canonical" href="https://tobiasworkstech.github.io/truck_work/tickets.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Truck Work">
+<meta property="og:title" content="Digital haul tickets and proof of delivery | Truck Work">
+<meta property="og:description" content="How Truck Work, a self-hosted open source system, records haul tickets: pickup and delivery photos, driver notes, route estimate, invoice PDF, and its limits.">
+<meta property="og:url" content="https://tobiasworkstech.github.io/truck_work/tickets.html">
+<meta property="og:image" content="https://tobiasworkstech.github.io/truck_work/img/social-preview.jpg">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="Truck Work: open-source dispatch, ticketing and invoicing for trucking operations, next to a map with three demo trucks">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Digital haul tickets and proof of delivery | Truck Work">
+<meta name="twitter:description" content="How Truck Work, a self-hosted open source system, records haul tickets: pickup and delivery photos, driver notes, route estimate, invoice PDF, and its limits.">
+<meta name="twitter:image" content="https://tobiasworkstech.github.io/truck_work/img/social-preview.jpg">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon-48.png" type="image/png" sizes="48x48">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="index.html"><img src="img/truck.svg" alt="" width="90" height="30"> Truck Work</a>
+    <nav aria-label="Main">
+      <ul>
+        <li><a href="index.html#features">Features</a></li>
+        <li><a href="tickets.html" aria-current="page">Haul tickets</a></li>
+        <li><a href="index.html#quick-start">Quick start</a></li>
+        <li><a href="https://github.com/tobiasworkstech/truck_work">GitHub</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+<main id="main">
+<div class="wrap">
+  <article>
+  <div class="prose">
+    <h1>Digital haul tickets and proof of delivery</h1>
+    <p class="lead">In <a href="index.html">Truck Work</a>, open source and self-hosted dispatch software, every accepted job gets a ticket that collects the trip&#39;s photos, notes and estimated distance. This page describes version 0.1.0.</p>
+
+    <h2>Life of a ticket</h2>
+    <ol class="steps">
+      <li><strong>Created.</strong> When a driver accepts a job, the ticket service creates one ticket for it. Its status is <em>pending</em>.</li>
+      <li><strong>In progress.</strong> The first uploaded photo changes the status. The driver app asks for a photo at pickup and another at dropoff, taken with the camera or chosen from the phone&#39;s library.</li>
+      <li><strong>Completed.</strong> The server refuses to close a ticket that has fewer than two photos. In the driver app, completing the job closes the ticket.</li>
+    </ol>
+
+    <h2>What a ticket holds</h2>
+    <div class="table">
+      <table>
+        <thead><tr><th scope="col">Field</th><th scope="col">Where it comes from</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Job, driver, customer</th><td>The accepted job</td></tr>
+          <tr><th scope="row">Photos</th><td>Uploads from the driver, or from a dispatcher or admin. The server checks that each file is a JPEG, PNG, WebP, GIF or HEIC image and stores it in MinIO object storage, not in the database.</td></tr>
+          <tr><th scope="row">Notes</th><td>Free text, which can be saved during the trip</td></tr>
+          <tr><th scope="row">Route distance and duration</th><td>An estimate from an OSRM routing server (the public one by default), not a measurement of the miles driven</td></tr>
+          <tr><th scope="row">Times</th><td>Created, last updated and completed</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2>Who can see it</h2>
+    <p>With sign-in switched on, dispatchers and admins see all tickets, a driver sees only their own, and a customer sees only tickets for their own jobs, including the photos. With sign-in off, which is the local development default, there is no access control.</p>
+
+    <h2>Ticket and invoice</h2>
+    <p>When the job is completed, a draft invoice is created at $0 and an admin sets the amount. The invoice PDF can include the route distance, the driver&#39;s notes and the ticket photos.</p>
+  </div>
+  <div class="phones">
+<figure>
+  <img src="img/driver-job.webp" width="540" height="1200" loading="lazy" decoding="async" alt="Driver app at the pickup point, with trip steps and a button to capture the pickup photo">
+  <figcaption>The driver is asked for the pickup photo.</figcaption>
+</figure>
+<figure>
+  <img src="img/customer-app.webp" width="540" height="1200" loading="lazy" decoding="async" alt="Customer app showing a pending trip ticket with 170.3 miles, 3 hours 13 minutes and no photos yet, below a map of the truck">
+  <figcaption>The customer sees the ticket during the trip.</figcaption>
+</figure>
+  </div>
+  <div class="prose">
+    <h2>What it does not do yet</h2>
+    <ul>
+      <li>No signature capture from a receiver.</li>
+      <li>No fields for material, weight, quantity or load count. These can only be written in the notes.</li>
+      <li>No offline upload: photos need a connection to your server.</li>
+      <li>Two photos are counted, but their content, place and time taken are not verified.</li>
+      <li>It has not been checked against any legal or regulatory requirement for delivery records.</li>
+    </ul>
+    <p>See <a href="https://github.com/tobiasworkstech/truck_work/blob/main/FR.md">FR.md</a> for the backlog, or <a href="index.html#quick-start">run it locally</a>.</p>
+  </div>
+  </article>
+</div>
+</main>
+<footer>
+  <div class="wrap">
+    <p class="byline"><img src="img/logo.svg" alt="" width="40" height="40"> <span>Truck Work is made by <a href="https://github.com/tobiasworkstech">tobiasworkstech</a>.</span></p>
+    <p><a href="https://github.com/tobiasworkstech/truck_work">Source code</a> · <a href="https://github.com/tobiasworkstech/truck_work/blob/main/CHANGELOG.md">Changelog</a> · <a href="https://github.com/tobiasworkstech/truck_work/blob/main/SECURITY.md">Security</a> · <a href="https://github.com/tobiasworkstech/truck_work/blob/main/CONTRIBUTING.md">Contributing</a> · <a href="https://github.com/tobiasworkstech/truck_work/blob/main/LICENSE">Apache-2.0 license</a></p>
+  </div>
+</footer>
+</body>
+</html>

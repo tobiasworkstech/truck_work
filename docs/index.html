@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Truck Work: open source trucking dispatch software</title>
+<meta name="description" content="Self-hosted, open source dispatch software for small hauling fleets: assign jobs, record haul tickets and delivery photos, and draft invoices and driver pay.">
+<link rel="canonical" href="https://tobiasworkstech.github.io/truck_work/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Truck Work">
+<meta property="og:title" content="Truck Work: open source trucking dispatch software">
+<meta property="og:description" content="Self-hosted, open source dispatch software for small hauling fleets: assign jobs, record haul tickets and delivery photos, and draft invoices and driver pay.">
+<meta property="og:url" content="https://tobiasworkstech.github.io/truck_work/">
+<meta property="og:image" content="https://tobiasworkstech.github.io/truck_work/img/social-preview.jpg">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="Truck Work: open-source dispatch, ticketing and invoicing for trucking operations, next to a map with three demo trucks">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Truck Work: open source trucking dispatch software">
+<meta name="twitter:description" content="Self-hosted, open source dispatch software for small hauling fleets: assign jobs, record haul tickets and delivery photos, and draft invoices and driver pay.">
+<meta name="twitter:image" content="https://tobiasworkstech.github.io/truck_work/img/social-preview.jpg">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon-48.png" type="image/png" sizes="48x48">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="css/style.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  "name": "Truck Work",
+  "description": "Self-hosted, open source dispatch software for small hauling fleets: assign jobs, record haul tickets and delivery photos, and draft invoices and driver pay.",
+  "url": "https://tobiasworkstech.github.io/truck_work/",
+  "codeRepository": "https://github.com/tobiasworkstech/truck_work",
+  "license": "https://www.apache.org/licenses/LICENSE-2.0",
+  "version": "0.1.0",
+  "programmingLanguage": [
+    "Go",
+    "TypeScript",
+    "Dart"
+  ],
+  "author": {
+    "@type": "Organization",
+    "name": "tobiasworkstech",
+    "url": "https://github.com/tobiasworkstech"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="index.html"><img src="img/truck.svg" alt="" width="90" height="30"> Truck Work</a>
+    <nav aria-label="Main">
+      <ul>
+        <li><a href="#features">Features</a></li>
+        <li><a href="tickets.html">Haul tickets</a></li>
+        <li><a href="#quick-start">Quick start</a></li>
+        <li><a href="https://github.com/tobiasworkstech/truck_work">GitHub</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+<main id="main">
+<div class="wrap">
+  <div class="prose">
+    <h1>Open source dispatch software for trucking</h1>
+    <p class="lead">Truck Work is a self-hosted system for dispatch, haul tickets, live tracking and invoicing. It is written for small hauling fleets that want to run their own software, and for developers who want to build on it.</p>
+    <ul class="actions">
+      <li><a class="button primary" href="https://github.com/tobiasworkstech/truck_work">View on GitHub</a></li>
+      <li><a class="button" href="#quick-start">Run it locally</a></li>
+    </ul>
+    <p class="note"><strong>Early project, version 0.1.0.</strong> It has only been run locally, on simulators and emulators, and is not hardened for production. <a href="#status">Read the current limits</a>.</p>
+  </div>
+<figure>
+  <img src="img/admin-jobs-720.webp" srcset="img/admin-jobs-720.webp 720w, img/admin-jobs-1440.webp 1440w" sizes="(min-width: 64rem) 62rem, calc(100vw - 2rem)" width="1440" height="900" decoding="async" alt="Admin jobs board with eight demo jobs, showing status, route, customer, driver, invoice status and payout status">
+  <figcaption>The dispatcher&#39;s jobs board, with fictional demo data.</figcaption>
+</figure>
+
+  <section aria-labelledby="flow">
+    <h2 id="flow">From dispatch to invoice and payout</h2>
+    <ol class="steps prose">
+      <li><strong>Dispatch.</strong> A dispatcher creates a job with pickup and dropoff points, picked on a map or pasted from a maps link, and offers it to a driver.</li>
+      <li><strong>Accept.</strong> The driver accepts or rejects the offer in the driver app. Accepting creates the job&#39;s ticket, with an estimated route distance and duration.</li>
+      <li><strong>Haul.</strong> The driver steps through the trip: drive to pickup, take a photo, drive to dropoff, take a photo. While the app is in the foreground it shares the truck&#39;s position.</li>
+      <li><strong>Close the ticket.</strong> The ticket needs at least two photos before it can be closed. Drivers can add notes. <a href="tickets.html">How haul tickets and proof of delivery work</a>.</li>
+      <li><strong>Invoice and payout.</strong> A completed job creates a draft invoice and a draft driver payout, both at $0. An admin types the amounts; there is no automatic pricing.</li>
+      <li><strong>Settle.</strong> The customer sees the invoice once it has an amount and can download the PDF. The admin marks the payout paid. Truck Work records that status and does not move money.</li>
+    </ol>
+  </section>
+
+  <section aria-labelledby="features">
+    <h2 id="features">Features in version 0.1.0</h2>
+    <div class="grid">
+      <div class="card">
+        <h3>Dispatchers and admins (web)</h3>
+        <ul>
+          <li>Jobs board with job, invoice and payout status</li>
+          <li>Live driver map and distance measuring</li>
+          <li>Ticket review with photos and notes</li>
+          <li>Truck registry with status</li>
+          <li>Invoice amounts, PDF and CSV export</li>
+          <li>Driver payouts, marked paid by hand</li>
+          <li>Driver and customer onboarding (with sign-in on)</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Drivers (Flutter, iOS and Android)</h3>
+        <ul>
+          <li>Accept or reject offered jobs</li>
+          <li>Step-by-step trip progress</li>
+          <li>Pickup and dropoff photos, ticket notes</li>
+          <li>Own payouts</li>
+          <li>Location sharing in the foreground</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Customers (web and Flutter)</h3>
+        <ul>
+          <li>Own jobs and invoices</li>
+          <li>Invoice PDF download</li>
+          <li>In the app: truck on a map and ticket photos</li>
+          <li>No online payment</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Operators</h3>
+        <ul>
+          <li>Keycloak sign-in and roles, checked in every service</li>
+          <li>One Docker Compose file for local development</li>
+          <li>Metrics, logs, traces and Grafana dashboards</li>
+          <li>Email to a local test inbox; SMS through Twilio when configured</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="screens">
+    <h2 id="screens">Screenshots</h2>
+    <p class="prose">All names, companies and jobs shown are fictional demo data from a local development stack.</p>
+<figure>
+  <img src="img/live-map-720.webp" srcset="img/live-map-720.webp 720w, img/live-map-1440.webp 1440w" sizes="(min-width: 64rem) 62rem, calc(100vw - 2rem)" width="1440" height="900" loading="lazy" decoding="async" alt="Admin dashboard with a live map of the central United States showing three demo drivers between their pickup and dropoff pins">
+  <figcaption>Admin web: live driver locations.</figcaption>
+</figure>
+<figure>
+  <img src="img/customer-web-720.webp" srcset="img/customer-web-720.webp 720w, img/customer-web-1440.webp 1440w" sizes="(min-width: 64rem) 62rem, calc(100vw - 2rem)" width="1440" height="900" loading="lazy" decoding="async" alt="Customer web portal listing the demo customer&#39;s jobs with a status label on each">
+  <figcaption>Customer web portal: the job list.</figcaption>
+</figure>
+<div class="phones">
+<figure>
+  <img src="img/driver-jobs.webp" width="540" height="1174" loading="lazy" decoding="async" alt="Driver app on an iPhone simulator listing an offered job, a job on the way to dropoff and a completed job">
+  <figcaption>Driver app (iOS): job list.</figcaption>
+</figure>
+<figure>
+  <img src="img/driver-job.webp" width="540" height="1200" loading="lazy" decoding="async" alt="Driver app on an Android emulator showing a job at pickup with trip steps and a button to capture the pickup photo">
+  <figcaption>Driver app (Android): job detail.</figcaption>
+</figure>
+<figure>
+  <img src="img/customer-app.webp" width="540" height="1200" loading="lazy" decoding="async" alt="Customer app on an Android emulator showing the truck on a map and the trip ticket with distance and duration">
+  <figcaption>Customer app (Android): position and ticket.</figcaption>
+</figure>
+</div>
+  </section>
+
+  <section aria-labelledby="architecture">
+    <h2 id="architecture">Architecture in brief</h2>
+    <ul class="arch">
+      <li><strong>Clients</strong> React web apps for admins and customers, Flutter apps for drivers and customers</li>
+      <li><strong>API gateway</strong> Single entry point with per-client rate limiting</li>
+      <li><strong>Seven Go services</strong> dispatch, ticket, tracking, truck, invoice, payout, notification</li>
+      <li><strong>Data and messaging</strong> PostgreSQL with PostGIS, NATS JetStream, MinIO for photos, Keycloak for sign-in</li>
+    </ul>
+    <p class="prose">Services talk to each other mainly through events, written with a transactional outbox. Prometheus, Grafana, Loki and Tempo cover monitoring. The design notes are in <a href="https://github.com/tobiasworkstech/truck_work/blob/main/LLD.md">LLD.md</a>.</p>
+  </section>
+
+  <section aria-labelledby="quick-start">
+    <h2 id="quick-start">Quick start</h2>
+    <p class="prose">For local development on Linux or macOS. You need Docker with Compose v2, <code>make</code> and <code>curl</code>. Keep the clone in a directory named <code>truck_work</code>.</p>
+<pre tabindex="0" aria-label="Quick start commands"><code>git clone https://github.com/tobiasworkstech/truck_work.git
+cd truck_work
+cp .env.example .env
+# builds and starts infrastructure, all services, the gateway and both web apps
+make up
+docker compose ps</code></pre>
+    <p class="prose">The first run builds images and installs web packages, so it takes a while. Then open the admin web at <code>http://localhost:5173</code> and the customer web at <code>http://localhost:5175</code>. <code>make down</code> stops the containers and keeps the data.</p>
+    <p class="note prose">This default stack runs <strong>without sign-in</strong> and is meant for your own machine only. Read <a href="https://github.com/tobiasworkstech/truck_work/blob/main/SECURITY.md">SECURITY.md</a> before exposing anything.</p>
+    <p class="prose">The <a href="https://github.com/tobiasworkstech/truck_work#running-the-apps">README</a> covers sign-in, demo data and the mobile apps.</p>
+  </section>
+
+  <section aria-labelledby="status">
+    <h2 id="status">Status and limits</h2>
+    <ul class="prose">
+      <li>Run only locally so far. No production deployment setup, and the mobile apps are not in any app store.</li>
+      <li>Invoice and payout amounts are entered by hand.</li>
+      <li>Push notifications do not reach devices.</li>
+      <li>The driver app sends location only in the foreground and does not queue it when offline.</li>
+      <li>Sessions do not refresh, so users are signed out when the access token expires.</li>
+      <li>Geofence zones have no drawing screen.</li>
+      <li>Maps and route estimates use public map and routing services by default; choose providers and check their usage terms before real use.</li>
+    </ul>
+    <p class="prose">Planned work and known bugs are listed in <a href="https://github.com/tobiasworkstech/truck_work/blob/main/FR.md">FR.md</a>. Items there are not available until a release includes them.</p>
+  </section>
+
+  <section aria-labelledby="license">
+    <h2 id="license">License</h2>
+    <p class="prose">Truck Work is released under the <a href="https://github.com/tobiasworkstech/truck_work/blob/main/LICENSE">Apache License 2.0</a>. Some infrastructure it runs next to, such as Grafana and MinIO, has its own license. Bug reports and pull requests are welcome through <a href="https://github.com/tobiasworkstech/truck_work">GitHub</a>.</p>
+  </section>
+</div>
+</main>
+<footer>
+  <div class="wrap">
+    <p class="byline"><img src="img/logo.svg" alt="" width="40" height="40"> <span>Truck Work is made by <a href="https://github.com/tobiasworkstech">tobiasworkstech</a>.</span></p>
+    <p><a href="https://github.com/tobiasworkstech/truck_work">Source code</a> · <a href="https://github.com/tobiasworkstech/truck_work/blob/main/CHANGELOG.md">Changelog</a> · <a href="https://github.com/tobiasworkstech/truck_work/blob/main/SECURITY.md">Security</a> · <a href="https://github.com/tobiasworkstech/truck_work/blob/main/CONTRIBUTING.md">Contributing</a> · <a href="https://github.com/tobiasworkstech/truck_work/blob/main/LICENSE">Apache-2.0 license</a></p>
+  </div>
+</footer>
+</body>
+</html>
