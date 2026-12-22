@@ -38,6 +38,7 @@ Open-source dispatch, ticketing and invoicing for trucking operations.
 - [Roadmap](#roadmap)
 - [FAQ](#faq)
 - [Contributing](#contributing)
+- [Support the project](#support-the-project)
 - [Acknowledgements](#acknowledgements)
 - [License](#license)
 
@@ -1220,6 +1221,10 @@ The full list is in [FR.md](./FR.md). See [Contributing](#contributing).
 ## Contributing
 
 Contributions are welcome. Start with the [good first issues](./FR.md#good-first-issues), and open an issue before a larger change. Fork, create a branch from `main`, add tests with your change, run `make vet test` and `make web-typecheck` (see [Testing](#testing)) and open a pull request. The full rules are in [CONTRIBUTING.md](./CONTRIBUTING.md). Please follow the [Code of Conduct](./CODE_OF_CONDUCT.md) and report security problems as described in [SECURITY.md](./SECURITY.md). Contributions are accepted under Apache-2.0.
+
+## Support the project
+
+Truck Work is free and open source. If it is useful to you, you can support its development through [GitHub Sponsors](https://github.com/sponsors/tobiasworkstech). Sponsoring is optional and does not include support or priority for requests. Bug reports, ideas and pull requests help just as much; see [Contributing](#contributing).
 
 ## Acknowledgements
 
