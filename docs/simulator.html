@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simulated trucking company and bank for testing | Truck Work</title>
+<meta name="description" content="Rule-based role agents run a simulated hauling company against Truck Work, an auditor checks the result, and a SIMULATED bank handles payments.">
+<link rel="canonical" href="https://tobiasworkstech.github.io/truck_work/simulator.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Truck Work">
+<meta property="og:title" content="Simulated trucking company and bank for testing | Truck Work">
+<meta property="og:description" content="Rule-based role agents run a simulated hauling company against Truck Work, an auditor checks the result, and a SIMULATED bank handles payments.">
+<meta property="og:url" content="https://tobiasworkstech.github.io/truck_work/simulator.html">
+<meta property="og:image" content="https://tobiasworkstech.github.io/truck_work/img/social-preview.jpg">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="Truck Work: open-source dispatch, ticketing and invoicing for trucking operations, next to a map with three demo trucks">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Simulated trucking company and bank for testing | Truck Work">
+<meta name="twitter:description" content="Rule-based role agents run a simulated hauling company against Truck Work, an auditor checks the result, and a SIMULATED bank handles payments.">
+<meta name="twitter:image" content="https://tobiasworkstech.github.io/truck_work/img/social-preview.jpg">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon-48.png" type="image/png" sizes="48x48">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="css/style.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "WebPage",
+  "name": "Simulated trucking company and bank for testing | Truck Work",
+  "url": "https://tobiasworkstech.github.io/truck_work/simulator.html",
+  "dateModified": "2026-12-23",
+  "isPartOf": { "@type": "WebSite", "name": "Truck Work", "url": "https://tobiasworkstech.github.io/truck_work/" }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="index.html"><img src="img/truck.svg" alt="" width="90" height="30"> Truck Work</a>
+    <nav aria-label="Main">
+      <ul>
+        <li><a href="index.html#features">Features</a></li>
+        <li><a href="tickets.html">Haul tickets</a></li>
+        <li><a href="simulator.html" aria-current="page">Simulator</a></li>
+        <li><a href="index.html#quick-start">Quick start</a></li>
+        <li><a href="https://github.com/tobiasworkstech/truck_work">GitHub</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+<main id="main">
+<div class="wrap">
+  <article>
+  <div class="prose">
+    <h1>A simulated company to try it with</h1>
+    <p class="lead">Trying a whole workflow takes a customer, a dispatcher, drivers and someone to bill. <a href="index.html">Truck Work</a> includes programs that play those roles against the real services, and an auditor that checks what they leave behind.</p>
+    <p class="note"><strong>Everything here is simulated.</strong> No real money moves and no real bank is involved: there are no card numbers, account numbers or real institutions. No AI model is used; the agents follow fixed rules.</p>
+
+    <h2>Who plays what</h2>
+    <p>Each agent acts only through the API gateway, with the token of its role.</p>
+    <div class="table">
+      <table>
+        <thead><tr><th scope="col">Agent</th><th scope="col">What it does</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Customer</th><td>Asks for hauls, follows the job, confirms or disputes the ticket and pays</td></tr>
+          <tr><th scope="row">Dispatcher</th><td>Approves requests, creates jobs and orders, offers, reassigns, cancels, answers problems and messages</td></tr>
+          <tr><th scope="row">Drivers</th><td>Accept or reject, check the truck, drive and report positions, report problems, send messages and expenses, complete the ticket</td></tr>
+          <tr><th scope="row">Billing</th><td>Prices completed jobs, decides on expenses, resolves disputes and pays drivers</td></tr>
+          <tr><th scope="row">Auditor</th><td>Reads the result through the API and the simulated bank, and fails the run if something does not add up</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2>What the auditor checks</h2>
+    <ul>
+      <li>One ticket for each accepted job, one invoice and one driver payout for each completed job, none for cancelled ones.</li>
+      <li>Drivers and customers cannot read what is not theirs, and a driver loses access after a job is moved away.</li>
+      <li>Payout totals equal the amount plus approved expenses, and statements equal the paid payouts.</li>
+      <li>With payments on: the ledger sums to zero, each paid record has exactly one settled transfer of its amount, and nothing is paid twice.</li>
+    </ul>
+
+    <h2 id="bank">The SIMULATED bank</h2>
+    <p>A small made-up bank keeps a double-entry ledger for a company, its customers and its drivers. Transfers settle a moment later, can fail for lack of funds, and can be returned after settling. It reports back with signed messages, so the invoice and payout services can be tried against delays and failures. It is off by default (<code>PAYMENT_PROVIDER=none</code>), and there is no real payment provider to switch to.</p>
+  </div>
+<figure>
+  <img src="img/pay-confirm-720.webp" srcset="img/pay-confirm-720.webp 720w, img/pay-confirm-1100.webp 1100w" sizes="(min-width: 64rem) 62rem, calc(100vw - 2rem)" width="1100" height="720" loading="lazy" decoding="async" alt="Customer web dialog asking to confirm a payment of 450 dollars, with the line Simulated payment, no real money">
+  <figcaption>A customer confirms a simulated payment.</figcaption>
+</figure>
+<figure>
+  <img src="img/payout-returned-720.webp" srcset="img/payout-returned-720.webp 720w, img/payout-returned-1125.webp 1125w" sizes="(min-width: 64rem) 62rem, calc(100vw - 2rem)" width="1125" height="470" loading="lazy" decoding="async" alt="Admin payouts list with suggested waiting charges and one payout marked payment returned by the bank, with buttons to reopen or try again">
+  <figcaption>Staff see a payout the simulated bank sent back.</figcaption>
+</figure>
+<div class="phones">
+<figure>
+  <img src="img/customer-pay-failed.webp" width="540" height="1200" loading="lazy" decoding="async" alt="Customer app invoice saying the payment failed because there was not enough money in the account, with a try again button and a note that the payment is simulated">
+  <figcaption>A refused simulated payment (Android).</figcaption>
+</figure>
+</div>
+  <div class="prose">
+    <h2>What has been run</h2>
+    <p>These runs passed the audit on the simulation stack, on one computer.</p>
+    <ul>
+      <li><strong>A full day.</strong> The <code>fullday</code> scenario uses every behaviour the agents have and fails if one never happens. It passed with payments off and on, as did the <code>steady</code>, <code>busy</code> and <code>trouble</code> scenarios.</li>
+      <li><strong>Three customers.</strong> Two more are onboarded through the staff API and sign in through Keycloak. There are three drivers.</li>
+      <li><strong>A live view.</strong> <code>-feed</code> serves a small read-only page showing who did what, on your own machine only.</li>
+      <li><strong>Replayed trips.</strong> <code>-record</code> saves the trips of a run and <code>-replay</code> drives them again. The positions are made-up demo data: no real GPS trace has been driven.</li>
+      <li><strong>Failures on purpose.</strong> With <code>-faults</code>, each service and the simulated bank were restarted one at a time, and the message server was paused. The bank also sends some messages twice or out of order. Duplicate deliveries between the services are not injected.</li>
+    </ul>
+    <p>Agents driven by a language model are not built.</p>
+
+    <h2>Run it</h2>
+    <p>The simulator has its own throwaway stack that runs beside the development one. You need Docker, <code>make</code>, Go and about 1.5 GB of memory.</p>
+<pre tabindex="0" aria-label="Simulator commands"><code># build and start the throwaway stack, with simulated payments
+make sim-up PAYMENTS=sim
+# run a working day; scenarios: steady, busy, trouble, fullday
+make sim SCENARIO=trouble
+# remove the stack and its data
+make sim-down</code></pre>
+    <p class="note">That stack accepts public development tokens. Keep it on your own machine.</p>
+
+    <h2>Limits</h2>
+    <ul>
+      <li>The agents call the API. They do not click through the web or mobile apps, so a passing run says nothing about the screens.</li>
+      <li>The same seed gives the same decisions, but timing differs between runs.</li>
+      <li>A passing audit is a test of these rules on one machine, not proof that the system is ready for production.</li>
+    </ul>
+    <p>Details are in the <a href="https://github.com/tobiasworkstech/truck_work/blob/main/tools/sim/README.md">simulator README</a> and the <a href="https://github.com/tobiasworkstech/truck_work/blob/main/tools/bank-sim/README.md">bank README</a>.</p>
+  </div>
+  </article>
+</div>
+</main>
+<footer>
+  <div class="wrap">
+    <p class="byline"><img src="img/logo.svg" alt="" width="40" height="40"> <span>Truck Work is made by <a href="https://github.com/tobiasworkstech">tobiasworkstech</a>.</span></p>
+    <p><a href="https://github.com/tobiasworkstech/truck_work">Source code</a> · <a href="https://github.com/tobiasworkstech/truck_work/blob/main/CHANGELOG.md">Changelog</a> · <a href="https://github.com/tobiasworkstech/truck_work/blob/main/SECURITY.md">Security</a> · <a href="https://github.com/tobiasworkstech/truck_work/blob/main/CONTRIBUTING.md">Contributing</a> · <a href="https://github.com/tobiasworkstech/truck_work/blob/main/LICENSE">Apache-2.0 license</a></p>
+  </div>
+</footer>
+</body>
+</html>

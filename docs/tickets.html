@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Digital haul tickets and proof of delivery | Truck Work</title>
-<meta name="description" content="How Truck Work, a self-hosted open source system, records haul tickets: pickup and delivery photos, driver notes, route estimate, invoice PDF, and its limits.">
+<meta name="description" content="How Truck Work records haul tickets: pickup and delivery photos, driver notes, customer confirmation or dispute, invoice PDF, and the limits.">
 <link rel="canonical" href="https://tobiasworkstech.github.io/truck_work/tickets.html">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Truck Work">
 <meta property="og:title" content="Digital haul tickets and proof of delivery | Truck Work">
-<meta property="og:description" content="How Truck Work, a self-hosted open source system, records haul tickets: pickup and delivery photos, driver notes, route estimate, invoice PDF, and its limits.">
+<meta property="og:description" content="How Truck Work records haul tickets: pickup and delivery photos, driver notes, customer confirmation or dispute, invoice PDF, and the limits.">
 <meta property="og:url" content="https://tobiasworkstech.github.io/truck_work/tickets.html">
 <meta property="og:image" content="https://tobiasworkstech.github.io/truck_work/img/social-preview.jpg">
 <meta property="og:image:width" content="1280">
@@ -17,12 +17,22 @@
 <meta property="og:image:alt" content="Truck Work: open-source dispatch, ticketing and invoicing for trucking operations, next to a map with three demo trucks">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Digital haul tickets and proof of delivery | Truck Work">
-<meta name="twitter:description" content="How Truck Work, a self-hosted open source system, records haul tickets: pickup and delivery photos, driver notes, route estimate, invoice PDF, and its limits.">
+<meta name="twitter:description" content="How Truck Work records haul tickets: pickup and delivery photos, driver notes, customer confirmation or dispute, invoice PDF, and the limits.">
 <meta name="twitter:image" content="https://tobiasworkstech.github.io/truck_work/img/social-preview.jpg">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon-48.png" type="image/png" sizes="48x48">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="stylesheet" href="css/style.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "WebPage",
+  "name": "Digital haul tickets and proof of delivery | Truck Work",
+  "url": "https://tobiasworkstech.github.io/truck_work/tickets.html",
+  "dateModified": "2026-12-23",
+  "isPartOf": { "@type": "WebSite", "name": "Truck Work", "url": "https://tobiasworkstech.github.io/truck_work/" }
+}
+</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -33,6 +43,7 @@
       <ul>
         <li><a href="index.html#features">Features</a></li>
         <li><a href="tickets.html" aria-current="page">Haul tickets</a></li>
+        <li><a href="simulator.html">Simulator</a></li>
         <li><a href="index.html#quick-start">Quick start</a></li>
         <li><a href="https://github.com/tobiasworkstech/truck_work">GitHub</a></li>
       </ul>
@@ -44,13 +55,14 @@
   <article>
   <div class="prose">
     <h1>Digital haul tickets and proof of delivery</h1>
-    <p class="lead">In <a href="index.html">Truck Work</a>, open source and self-hosted dispatch software, every accepted job gets a ticket that collects the trip&#39;s photos, notes and estimated distance. This page describes version 0.1.0.</p>
+    <p class="lead">In <a href="index.html">Truck Work</a>, open source and self-hosted dispatch software, every accepted job gets a ticket that collects the trip&#39;s photos, notes and estimated distance. This page describes version 0.2.0.</p>
 
     <h2>Life of a ticket</h2>
     <ol class="steps">
-      <li><strong>Created.</strong> When a driver accepts a job, the ticket service creates one ticket for it. Its status is <em>pending</em>.</li>
-      <li><strong>In progress.</strong> The first uploaded photo changes the status. The driver app asks for a photo at pickup and another at dropoff, taken with the camera or chosen from the phone&#39;s library.</li>
-      <li><strong>Completed.</strong> The server refuses to close a ticket that has fewer than two photos. In the driver app, completing the job closes the ticket.</li>
+      <li><strong>Created.</strong> When a driver accepts a job, the ticket service creates one ticket for it. Its status is <em>pending</em>. If staff move the job to another driver, the unfinished ticket moves with it.</li>
+      <li><strong>In progress.</strong> The first uploaded photo changes the status. The driver app asks for a photo at pickup and another at dropoff, taken with the camera or chosen from the phone&#39;s library. Without signal, photos, notes and completion are saved on the phone and sent later.</li>
+      <li><strong>Completed.</strong> The server refuses to close a ticket that has fewer than two photos, or to close it twice. In the driver app, completing the job closes the ticket.</li>
+      <li><strong>Confirmed or disputed.</strong> The customer confirms the completed ticket or reports a problem with it. A dispute puts an unpaid invoice on hold until staff answer: the customer was right, something was changed, or nothing changes.</li>
     </ol>
 
     <h2>What a ticket holds</h2>
@@ -62,6 +74,7 @@
           <tr><th scope="row">Photos</th><td>Uploads from the driver, or from a dispatcher or admin. The server checks that each file is a JPEG, PNG, WebP, GIF or HEIC image and stores it in MinIO object storage, not in the database.</td></tr>
           <tr><th scope="row">Notes</th><td>Free text, which can be saved during the trip</td></tr>
           <tr><th scope="row">Route distance and duration</th><td>An estimate from an OSRM routing server (the public one by default), not a measurement of the miles driven</td></tr>
+          <tr><th scope="row">Customer review</th><td>Confirmed, disputed or resolved, with the reason and the staff answer</td></tr>
           <tr><th scope="row">Times</th><td>Created, last updated and completed</td></tr>
         </tbody>
       </table>
@@ -73,23 +86,27 @@
     <h2>Ticket and invoice</h2>
     <p>When the job is completed, a draft invoice is created at $0 and an admin sets the amount. The invoice PDF can include the route distance, the driver&#39;s notes and the ticket photos.</p>
   </div>
-  <div class="phones">
+<div class="phones">
 <figure>
   <img src="img/driver-job.webp" width="540" height="1200" loading="lazy" decoding="async" alt="Driver app at the pickup point, with trip steps and a button to capture the pickup photo">
-  <figcaption>The driver is asked for the pickup photo.</figcaption>
+  <figcaption>The driver is asked for the pickup photo (Android, from version 0.1.0).</figcaption>
 </figure>
 <figure>
-  <img src="img/customer-app.webp" width="540" height="1200" loading="lazy" decoding="async" alt="Customer app showing a pending trip ticket with 170.3 miles, 3 hours 13 minutes and no photos yet, below a map of the truck">
-  <figcaption>The customer sees the ticket during the trip.</figcaption>
+  <img src="img/customer-confirmed.webp" width="450" height="1000" loading="lazy" decoding="async" alt="Customer app completed job with a map, two placeholder ticket photos, a driver note and the line saying the customer confirmed the trip">
+  <figcaption>The customer has confirmed the trip (Android). The photos are placeholders.</figcaption>
 </figure>
-  </div>
+<figure>
+  <img src="img/customer-resolved.webp" width="540" height="1200" loading="lazy" decoding="async" alt="Customer app completed job showing a reported short load and the staff answer that nothing was changed">
+  <figcaption>A dispute and the answer to it (Android).</figcaption>
+</figure>
+</div>
   <div class="prose">
     <h2>What it does not do yet</h2>
     <ul>
       <li>No signature capture from a receiver.</li>
-      <li>No fields for material, weight, quantity or load count. These can only be written in the notes.</li>
-      <li>No offline upload: photos need a connection to your server.</li>
-      <li>Two photos are counted, but their content, place and time taken are not verified.</li>
+      <li>No weight or quantity on a ticket. A material can be recorded on a booking request or an order, but nothing is weighed.</li>
+      <li>Two photos are counted, but their content, place and time taken are not verified. Stored photos keep their metadata.</li>
+      <li>Offline sending was tried on an iOS simulator only, and camera capture has not been tried on a physical phone.</li>
       <li>It has not been checked against any legal or regulatory requirement for delivery records.</li>
     </ul>
     <p>See <a href="https://github.com/tobiasworkstech/truck_work/blob/main/FR.md">FR.md</a> for the backlog, or <a href="index.html#quick-start">run it locally</a>.</p>
