@@ -24,6 +24,7 @@ class ApiEnv {
     required this.invoiceUrl,
     required this.trackingUrl,
     required this.payoutUrl,
+    this.truckUrl = '',
   });
 
   final String dispatchUrl;
@@ -31,6 +32,7 @@ class ApiEnv {
   final String invoiceUrl;
   final String trackingUrl;
   final String payoutUrl;
+  final String truckUrl;
 
   /// Whether to offer the fixed-token "dev login" buttons. Off unless built
   /// with `--dart-define=DEV_LOGIN_ENABLED=true`; the backend must have dev
@@ -47,6 +49,7 @@ class ApiEnv {
       invoiceUrl: '$base/api/invoices',
       trackingUrl: '$base/api/tracking',
       payoutUrl: '$base/api/payouts',
+      truckUrl: '$base/api/trucks',
     );
   }
 

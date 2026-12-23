@@ -15,6 +15,15 @@ type Config struct {
 	DevLoginEnabled bool
 	OIDCIssuer      string `yaml:"oidc_issuer" env:"OIDC_ISSUER"`
 	OIDCClient      string `yaml:"oidc_client" env:"OIDC_CLIENT"`
+	// The zone statement dates are read in.
+	SettlementTimezone string
+	// Object storage for receipt photos.
+	MinIOEndpoint  string
+	MinIOAccessKey string
+	MinIOSecretKey string
+	MinIOBucket    string
+	MinIOUseSSL    bool
+	MinIORegion    string
 }
 
 func Load() Config {
@@ -28,6 +37,14 @@ func Load() Config {
 		OIDCIssuer:      envOr("OIDC_ISSUER", f.Auth.OIDC.Issuer),
 		OIDCClient:      envOr("OIDC_CLIENT_ID", f.Auth.OIDC.ClientID),
 		ConfigPath:      f.Path,
+
+		SettlementTimezone: envOr("SETTLEMENT_TIMEZONE", "UTC"),
+		MinIOEndpoint:      envOr("MINIO_ENDPOINT", "localhost:9000"),
+		MinIOAccessKey:     envOr("MINIO_ACCESS_KEY", "minioadmin"),
+		MinIOSecretKey:     envOr("MINIO_SECRET_KEY", "minioadmin"),
+		MinIOBucket:        envOr("MINIO_BUCKET", "tickets"),
+		MinIOUseSSL:        os.Getenv("MINIO_USE_SSL") == "true",
+		MinIORegion:        envOr("MINIO_REGION", "us-east-1"),
 	}
 }
 

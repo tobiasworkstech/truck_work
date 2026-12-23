@@ -2,29 +2,27 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:truck_work_core/truck_work_core.dart';
 
+import 'settlement_screen.dart';
+
 /// Driver-side view of payouts. payout-svc rewrites the driver_id filter
 /// to claims.sub server-side, so the bare /payouts list is already scoped
 /// to the signed-in driver. Polls every 30s — payouts don't change as
 /// often as jobs/tickets, and the consumer pipeline takes a few seconds
-/// after `jobs.completed` anyway.
-final _driverPayoutsProvider = StreamProvider.autoDispose<List<Payout>>((ref) async* {
+/// after `jobs.completed` anyway — and every 5s while one is processing.
+final _driverPayoutsProvider = StreamProvider.autoDispose<List<Payout>>((ref) {
   final api = ref.watch(payoutApiProvider);
-  final auth = ref.watch(authControllerProvider);
-  if (auth.subject == null) {
-    yield const [];
-    return;
-  }
-  List<Payout>? last;
-  while (true) {
-    try {
-      last = await api.list();
-      yield last;
-    } catch (e) {
-      if (last == null) rethrow;
-      yield last;
-    }
-    await Future<void>.delayed(const Duration(seconds: 30));
-  }
+  // Not the whole state: a token refresh must not reload the screen.
+  final subject =
+      ref.watch(authControllerProvider.select((a) => a.subject));
+  if (subject == null) return Stream.value(const []);
+  return pollStream<List<Payout>>(
+    ref,
+    api.list,
+    every: const Duration(seconds: 30),
+    next: (list) => Duration(
+        seconds:
+            list.any((p) => p.driverStatus == PayoutStatus.processing) ? 5 : 30),
+  );
 });
 
 class PayoutsScreen extends ConsumerWidget {
@@ -41,6 +39,15 @@ class PayoutsScreen extends ConsumerWidget {
         title: const BrandLogo(height: 28),
         centerTitle: false,
         actions: [
+          IconButton(
+            tooltip: 'Statement',
+            icon: const Icon(Icons.summarize_outlined),
+            onPressed: () => Navigator.of(context, rootNavigator: true).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const SettlementScreen(),
+              ),
+            ),
+          ),
           IconButton(
             icon: const Icon(Icons.refresh),
             onPressed: () => ref.invalidate(_driverPayoutsProvider),
@@ -87,15 +94,18 @@ class _TotalsCard extends StatelessWidget {
     // set an amount yet) and `pending` (amount set, awaiting /pay).
     // Drivers think of those as the same bucket — money on the way.
     final pending = payouts
-        .where((p) =>
-            p.status == PayoutStatus.draft || p.status == PayoutStatus.pending)
-        .fold<double>(0, (sum, p) => sum + p.amount);
+        .where((p) => const [
+              PayoutStatus.draft,
+              PayoutStatus.pending,
+              PayoutStatus.processing,
+            ].contains(p.driverStatus))
+        .fold<int>(0, (sum, p) => sum + p.totalCents);
     final paid = payouts
-        .where((p) => p.status == PayoutStatus.paid)
-        .fold<double>(0, (sum, p) => sum + p.amount);
+        .where((p) => p.driverStatus == PayoutStatus.paid)
+        .fold<int>(0, (sum, p) => sum + p.totalCents);
 
-    final pendingFmt = _fmtUsd(pending);
-    final paidFmt = _fmtUsd(paid);
+    final pendingFmt = formatCents(pending);
+    final paidFmt = formatCents(paid);
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -153,8 +163,12 @@ class _PayoutCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final accent = _statusAccent(theme, payout.status);
-    final when = payout.paidAt ?? payout.updatedAt ?? payout.createdAt;
+    final status = payout.driverStatus;
+    final accent = _statusAccent(theme, status);
+    // paid_at of a payment that came back says nothing about now.
+    final when = (status == PayoutStatus.paid ? payout.paidAt : null) ??
+        payout.updatedAt ??
+        payout.createdAt;
     final whenFmt = when != null ? _fmtDate(when) : '—';
 
     return Padding(
@@ -184,10 +198,18 @@ class _PayoutCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    payout.formattedAmount,
+                    formatCents(payout.totalCents),
                     style: theme.textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w700),
                   ),
+                  if (payout.expensesCents != 0)
+                    Text(
+                      payout.kind == 'expenses'
+                          ? 'Expenses only'
+                          : 'Pay ${payout.formattedAmount} + expenses '
+                              '${formatCents(payout.expensesCents)}',
+                      style: theme.textTheme.bodySmall,
+                    ),
                   const SizedBox(height: 2),
                   Text(
                     payout.jobId != null
@@ -201,7 +223,7 @@ class _PayoutCard extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 12),
-            _StatusPill(status: payout.status, accent: accent),
+            _StatusPill(status: status, accent: accent),
           ],
         ),
       ),
@@ -209,8 +231,10 @@ class _PayoutCard extends StatelessWidget {
   }
 
   static Color _statusAccent(ThemeData theme, PayoutStatus s) => switch (s) {
+        PayoutStatus.processing => theme.colorScheme.primary,
         PayoutStatus.paid => Colors.green.shade700,
         PayoutStatus.pending => Colors.orange.shade700,
+        PayoutStatus.paymentReturned => Colors.orange.shade700,
         PayoutStatus.draft => theme.colorScheme.outline,
         PayoutStatus.cancelled => theme.colorScheme.error,
         PayoutStatus.unknown => theme.colorScheme.outline,
@@ -269,18 +293,6 @@ class _EmptyState extends StatelessWidget {
       ),
     );
   }
-}
-
-String _fmtUsd(double amount) {
-  final whole = amount.toStringAsFixed(2);
-  final parts = whole.split('.');
-  final intPart = parts[0];
-  final buf = StringBuffer();
-  for (int i = 0; i < intPart.length; i++) {
-    if (i > 0 && (intPart.length - i) % 3 == 0) buf.write(',');
-    buf.write(intPart[i]);
-  }
-  return '\$$buf.${parts[1]}';
 }
 
 String _fmtDate(DateTime t) {

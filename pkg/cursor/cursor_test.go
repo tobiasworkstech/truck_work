@@ -49,9 +49,9 @@ func TestDecodeEmptyIsZeroCursor(t *testing.T) {
 
 func TestDecodeRejectsGarbage(t *testing.T) {
 	cases := map[string]string{
-		"invalid base64":      "!!!not base64!!!",
+		"invalid base64":        "!!!not base64!!!",
 		"valid base64 non-json": "Zm9vYmFy", // "foobar"
-		"json with bad uuid":   "eyJ0IjoiMjAyNi0wNS0yOFQwMDowMDowMFoiLCJpIjoibm90LWEtdXVpZCJ9",
+		"json with bad uuid":    "eyJ0IjoiMjAyNi0wNS0yOFQwMDowMDowMFoiLCJpIjoibm90LWEtdXVpZCJ9",
 	}
 	for name, tok := range cases {
 		t.Run(name, func(t *testing.T) {

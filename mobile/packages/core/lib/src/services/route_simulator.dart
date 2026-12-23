@@ -3,11 +3,11 @@ import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../api/dispatch_api.dart';
-import '../api/ticket_api.dart';
 import '../api/tracking_api.dart';
+import '../auth/auth_controller.dart';
 import '../models/job.dart';
-import '../models/ticket.dart';
+import '../queue/trip_queue.dart';
+import '../queue/trip_queue_provider.dart';
 
 /// Phases of the simulated trip — what the driver app is currently doing.
 /// The dispatch-svc state machine is linear (accepted → en_route → on_site →
@@ -93,8 +93,9 @@ class SimState {
 }
 
 /// Drives a fake GPS trip from a starting coordinate → pickup → dropoff,
-/// posting pings to tracking-svc every [tickInterval] and POSTing status
-/// transitions to dispatch-svc as proximity thresholds are crossed.
+/// posting pings to tracking-svc every [tickInterval] and queueing status
+/// transitions as proximity thresholds are crossed, so they reach the server
+/// in order with the driver's own steps and survive loss of signal.
 ///
 /// The state machine is intentionally driverless on each leg:
 /// every tick interpolates the position one [legStepCount]'th of the way
@@ -104,18 +105,13 @@ class SimState {
 /// accepted job. The simulator handles status transitions, ticket
 /// completion, and pings end-to-end.
 class RouteSimulator extends StateNotifier<SimState> {
-  RouteSimulator({
-    required DispatchApi dispatch,
-    required TrackingApi tracking,
-    required TicketApi tickets,
-  })  : _dispatch = dispatch,
+  RouteSimulator({required TripQueue queue, required TrackingApi tracking})
+      : _queue = queue,
         _tracking = tracking,
-        _tickets = tickets,
         super(const SimState());
 
-  final DispatchApi _dispatch;
+  final TripQueue _queue;
   final TrackingApi _tracking;
-  final TicketApi _tickets;
 
   Timer? _ticker;
 
@@ -190,16 +186,20 @@ class RouteSimulator extends StateNotifier<SimState> {
 
     // Move job into en_route only if it isn't already.
     if (job.status != JobStatus.enRoute) {
-      try {
-        await _dispatch.updateStatus(id: job.id, to: JobStatus.enRoute);
-      } catch (e) {
-        // Some transitions may already be blocked by the state machine; keep
-        // simulating regardless. Surface the error in the banner.
-        state = state.copyWith(lastError: 'status→en_route: $e');
-      }
+      await _queueStatus(job.id, JobStatus.enRoute);
     }
 
     _runLeg(job);
+  }
+
+  /// Keeps simulating when the step cannot be saved; the banner says why.
+  /// Refusals by the server show in the queue banner instead.
+  Future<void> _queueStatus(String jobId, JobStatus to) async {
+    try {
+      await _queue.enqueueStatus(jobId, to);
+    } catch (e) {
+      state = state.copyWith(lastError: 'status→${jobStatusToString(to)}: $e');
+    }
   }
 
   void _runLeg(Job job) {
@@ -281,11 +281,7 @@ class RouteSimulator extends StateNotifier<SimState> {
         currentLng: job.pickupLng,
         progress: 1.0,
       );
-      try {
-        await _dispatch.updateStatus(id: job.id, to: JobStatus.onSite);
-      } catch (e) {
-        state = state.copyWith(lastError: 'status→on_site: $e');
-      }
+      await _queueStatus(job.id, JobStatus.onSite);
       return;
     }
 
@@ -314,11 +310,7 @@ class RouteSimulator extends StateNotifier<SimState> {
       return;
     }
     if (job.status != JobStatus.enRouteDropoff) {
-      try {
-        await _dispatch.updateStatus(id: job.id, to: JobStatus.enRouteDropoff);
-      } catch (e) {
-        state = state.copyWith(lastError: 'status→en_route_dropoff: $e');
-      }
+      await _queueStatus(job.id, JobStatus.enRouteDropoff);
     }
     state = state.copyWith(
       phase: SimPhase.enRouteToDropoff,
@@ -330,9 +322,8 @@ class RouteSimulator extends StateNotifier<SimState> {
   }
 
   /// Called by the driver app after the dropoff photo has been uploaded.
-  /// Closes the ticket (which the API treats as "trip done") and then
-  /// transitions the job to `completed`. Order matters: ticket complete
-  /// first so any tickets.completed event reflects the photos, then job.
+  /// Queues closing the ticket and then completing the job. Order matters:
+  /// ticket complete first so any tickets.completed event reflects the photos.
   Future<void> finalize(Job job, {String? notes}) async {
     if (state.phase != SimPhase.waitingForDropoffPhoto &&
         state.phase != SimPhase.failed) {
@@ -341,21 +332,9 @@ class RouteSimulator extends StateNotifier<SimState> {
     state = state.copyWith(phase: SimPhase.completing, clearError: true);
 
     try {
-      final ticket = await _tickets.findForJob(job.id);
-      if (ticket != null && ticket.status != TicketStatus.completed) {
-        await _tickets.complete(ticketId: ticket.id, notes: notes ?? '');
-      }
+      await _queue.enqueueJobCompletion(job.id, notes: notes);
     } catch (e) {
-      state = state.copyWith(
-          phase: SimPhase.failed, lastError: 'ticket complete: $e');
-      return;
-    }
-
-    try {
-      await _dispatch.updateStatus(id: job.id, to: JobStatus.completed);
-    } catch (e) {
-      state = state.copyWith(
-          phase: SimPhase.failed, lastError: 'status→completed: $e');
+      state = state.copyWith(phase: SimPhase.failed, lastError: 'complete: $e');
       return;
     }
 
@@ -377,9 +356,14 @@ class RouteSimulator extends StateNotifier<SimState> {
 
 final routeSimulatorProvider =
     StateNotifierProvider<RouteSimulator, SimState>((ref) {
-  return RouteSimulator(
-    dispatch: ref.watch(dispatchApiProvider),
+  final simulator = RouteSimulator(
+    queue: ref.watch(tripQueueProvider.notifier),
     tracking: ref.watch(trackingApiProvider),
-    tickets: ref.watch(ticketApiProvider),
   );
+  // A simulated trip must not carry on under the next sign-in.
+  ref.listen<String?>(
+    authControllerProvider.select((a) => a.subject),
+    (_, _) => simulator.stop(),
+  );
+  return simulator;
 });

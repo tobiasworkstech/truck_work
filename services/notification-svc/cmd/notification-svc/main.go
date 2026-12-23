@@ -97,6 +97,7 @@ func main() {
 	}
 
 	processor := notification.NewProcessor(js, st, router, contacts, logger)
+	processor.SetStaffEmail(cfg.StaffEmail)
 	if err := processor.Start(ctx); err != nil {
 		logger.Error("processor start", "err", err)
 		os.Exit(1)

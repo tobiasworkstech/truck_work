@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
@@ -20,7 +21,12 @@ type Processor struct {
 	notify   *notify.Router
 	contacts Contacts
 	log      *slog.Logger
+	// staffEmail receives notices that need a person.
+	staffEmail string
 }
+
+// SetStaffEmail sets where staff notices go.
+func (p *Processor) SetStaffEmail(addr string) { p.staffEmail = addr }
 
 // NewProcessor wires the JetStream consumer to a Router (the
 // transport-agnostic dispatch table) and a Contacts resolver (the
@@ -39,6 +45,24 @@ func (p *Processor) Start(ctx context.Context) error {
 		return err
 	}
 	if err := p.subscribe(ctx, events.StreamPayouts, events.SubjectPayoutPaid, "notification-payouts-paid", p.handlePayoutPaid); err != nil {
+		return err
+	}
+	if err := p.subscribe(ctx, events.StreamJobs, events.SubjectJobOffered, "notification-jobs-offered", p.handleJobOffered); err != nil {
+		return err
+	}
+	if err := p.subscribe(ctx, events.StreamBookings, events.SubjectBookingDeclined, "notification-bookings-declined", p.handleBookingDeclined); err != nil {
+		return err
+	}
+	if err := p.subscribe(ctx, events.StreamInvoices, events.SubjectInvoicePaid, "notification-invoices-paid", p.handleInvoicePaid); err != nil {
+		return err
+	}
+	if err := p.subscribe(ctx, events.StreamPayments, events.SubjectPaymentReturned, "notification-payments-returned", p.handlePaymentReturned); err != nil {
+		return err
+	}
+	if err := p.subscribe(ctx, events.StreamTrucks, events.SubjectTruckDefectReported, "notification-trucks-defect", p.handleTruckDefect); err != nil {
+		return err
+	}
+	if err := p.subscribe(ctx, events.StreamTickets, events.SubjectTicketDisputed, "notification-tickets-disputed", p.handleTicketDisputed); err != nil {
 		return err
 	}
 	return nil
@@ -129,7 +153,14 @@ func (p *Processor) handleJobCreated(ctx context.Context, msg jetstream.Msg) err
 	if err := json.Unmarshal(env.Data, &e); err != nil {
 		return err
 	}
+	// An order is announced once, not once per load.
+	if e.OrderID != "" && e.LoadNumber > 1 {
+		return nil
+	}
 	body := fmt.Sprintf("Your job has been created. Pickup: %s → %s", e.Pickup, e.Dropoff)
+	if e.OrderID != "" && e.LoadsOrdered > 1 {
+		body = fmt.Sprintf("Your order of %d loads has been created. Pickup: %s → %s", e.LoadsOrdered, e.Pickup, e.Dropoff)
+	}
 	return p.dispatch(ctx, env, notify.ChannelSMS, e.CustomerID, "Job created", body)
 }
 
@@ -165,4 +196,135 @@ func (p *Processor) handlePayoutPaid(ctx context.Context, msg jetstream.Msg) err
 	}
 	body := fmt.Sprintf("Payout %s for $%.2f has been processed.", e.PayoutID, e.Amount)
 	return p.dispatch(ctx, env, notify.ChannelSMS, e.DriverID, "Payout processed", body)
+}
+
+func (p *Processor) handleJobOffered(ctx context.Context, msg jetstream.Msg) error {
+	var env events.Envelope
+	if err := json.Unmarshal(msg.Data(), &env); err != nil {
+		return err
+	}
+	ctx, span := events.StartConsumeSpan(ctx, env, "notification-svc")
+	defer span.End()
+	var e events.JobOffered
+	if err := json.Unmarshal(env.Data, &e); err != nil {
+		return err
+	}
+	// An offer that has already run out is no longer news.
+	if e.DriverID == "" || (e.ExpiresAt != nil && !e.ExpiresAt.After(time.Now())) {
+		return nil
+	}
+	return p.dispatch(ctx, env, notify.ChannelSMS, e.DriverID, "New job offer", offerText(e))
+}
+
+func offerText(e events.JobOffered) string {
+	body := fmt.Sprintf("New job offer. Pickup: %s → %s", e.Pickup, e.Dropoff)
+	if e.ExpiresAt != nil {
+		body += ". Answer by " + e.ExpiresAt.UTC().Format("15:04 MST")
+	}
+	return body
+}
+
+func (p *Processor) handleBookingDeclined(ctx context.Context, msg jetstream.Msg) error {
+	var env events.Envelope
+	if err := json.Unmarshal(msg.Data(), &env); err != nil {
+		return err
+	}
+	ctx, span := events.StartConsumeSpan(ctx, env, "notification-svc")
+	defer span.End()
+	var e events.BookingDeclined
+	if err := json.Unmarshal(env.Data, &e); err != nil {
+		return err
+	}
+	if e.CustomerID == "" {
+		return nil
+	}
+	body := "Your haul request was declined: " + e.Reason
+	return p.dispatch(ctx, env, notify.ChannelSMS, e.CustomerID, "Request declined", body)
+}
+
+func (p *Processor) handleInvoicePaid(ctx context.Context, msg jetstream.Msg) error {
+	var env events.Envelope
+	if err := json.Unmarshal(msg.Data(), &env); err != nil {
+		return err
+	}
+	ctx, span := events.StartConsumeSpan(ctx, env, "notification-svc")
+	defer span.End()
+	var e events.InvoicePaid
+	if err := json.Unmarshal(env.Data, &e); err != nil {
+		return err
+	}
+	if e.CustomerID == "" {
+		return nil
+	}
+	return p.dispatch(ctx, env, notify.ChannelEmail, e.CustomerID, "Invoice paid", receiptText(e))
+}
+
+func receiptText(e events.InvoicePaid) string {
+	return fmt.Sprintf("Receipt: invoice %s for $%s is paid. Simulated payment, no real money moved.",
+		e.InvoiceID, dollars(e.AmountCents))
+}
+
+func dollars(cents int64) string { return fmt.Sprintf("%d.%02d", cents/100, cents%100) }
+
+// handlePaymentReturned tells staff; the address is configuration, not a user.
+func (p *Processor) handlePaymentReturned(ctx context.Context, msg jetstream.Msg) error {
+	var e events.PaymentReturned
+	env, err := decode(msg.Data(), &e)
+	if err != nil {
+		return err
+	}
+	ctx, span := events.StartConsumeSpan(ctx, env, "notification-svc")
+	defer span.End()
+	body := fmt.Sprintf("The payment of $%s for %s %s was returned by the bank. It needs attention. Simulated payment, no real money moved.",
+		dollars(e.AmountCents), e.Kind, e.SubjectID)
+	return p.tellStaff(ctx, env, "Payment returned", body)
+}
+
+func (p *Processor) handleTruckDefect(ctx context.Context, msg jetstream.Msg) error {
+	var e events.TruckDefectReported
+	env, err := decode(msg.Data(), &e)
+	if err != nil {
+		return err
+	}
+	ctx, span := events.StartConsumeSpan(ctx, env, "notification-svc")
+	defer span.End()
+	return p.tellStaff(ctx, env, "Unsafe truck reported", defectText(e))
+}
+
+func defectText(e events.TruckDefectReported) string {
+	return fmt.Sprintf("Truck %s was reported unsafe and set to maintenance. Failed: %s. See inspection %s.",
+		e.TruckName, strings.Join(e.FailedCodes, ", "), e.InspectionID)
+}
+
+// handleTicketDisputed tells staff without the customer's words, which they
+// read in the application.
+func (p *Processor) handleTicketDisputed(ctx context.Context, msg jetstream.Msg) error {
+	var e events.TicketDisputed
+	env, err := decode(msg.Data(), &e)
+	if err != nil {
+		return err
+	}
+	ctx, span := events.StartConsumeSpan(ctx, env, "notification-svc")
+	defer span.End()
+	return p.tellStaff(ctx, env, "Ticket disputed",
+		fmt.Sprintf("A customer disputed ticket %s. Its invoice is on hold until the dispute is resolved.", e.TicketID))
+}
+
+func decode(data []byte, into any) (events.Envelope, error) {
+	var env events.Envelope
+	if err := json.Unmarshal(data, &env); err != nil {
+		return env, err
+	}
+	return env, json.Unmarshal(env.Data, into)
+}
+
+func (p *Processor) tellStaff(ctx context.Context, env events.Envelope, subject, body string) error {
+	to := p.staffEmail
+	if to == "" {
+		to = "billing@truckwork.local"
+	}
+	if err := p.notify.Send(ctx, notify.Message{Channel: notify.ChannelEmail, To: to, Subject: subject, Body: body}); err != nil {
+		return fmt.Errorf("provider send: %w", err)
+	}
+	return p.store.LogNotification(ctx, env.ID, string(notify.ChannelEmail), to, subject, body)
 }

@@ -1,0 +1,3 @@
+ALTER TABLE drivers
+    ADD COLUMN IF NOT EXISTS on_duty         BOOLEAN NOT NULL DEFAULT true,
+    ADD COLUMN IF NOT EXISTS duty_changed_at TIMESTAMPTZ;

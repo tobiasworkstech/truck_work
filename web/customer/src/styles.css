@@ -354,3 +354,71 @@ input:focus, select:focus, textarea:focus {
 .empty .icon { font-size: 48px; margin-bottom: 8px; }
 
 .amount { font-variant-numeric: tabular-nums; font-weight: 600; }
+
+.badge.approved { color: var(--ok); border-color: var(--ok); background: #ecfdf5; }
+.badge.declined { color: var(--accent-strong); border-color: var(--accent); background: var(--accent-soft); }
+.badge.withdrawn { color: var(--muted); }
+a.btn { display: inline-block; }
+a.btn:hover { color: #fff; }
+.form { max-width: 640px; }
+.field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 14px; }
+.field label { font-size: 13px; font-weight: 600; }
+.field [aria-invalid="true"] { border-color: var(--accent); }
+.field-error { color: var(--accent-strong); font-size: 13px; }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.list-item.static { cursor: default; overflow-wrap: anywhere; }
+.list-item.static:hover { border-color: var(--border); }
+.pre { white-space: pre-wrap; }
+.timeline { list-style: none; margin: 0; padding: 0; font-size: 14px; }
+.timeline li { border-left: 2px solid var(--border); padding: 0 0 14px 14px; display: flex; flex-direction: column; gap: 2px; }
+.timeline li:last-child { padding-bottom: 0; }
+.arrival { font-weight: 700; font-size: 18px; margin: 0 0 14px; }
+.arrival.stale { font-weight: 600; font-size: 14px; color: var(--warn); }
+.arrival.muted { font-weight: 400; font-size: 13px; }
+a.list-item { color: inherit; }
+.badge.open { color: var(--info); border-color: var(--info); }
+progress { width: 100%; accent-color: var(--ok); margin-bottom: 12px; }
+
+@media (max-width: 720px) {
+  .topbar { flex-wrap: wrap; padding: 10px 12px; gap: 10px; }
+  /* Wraps instead of scrolling, so the current tab is never cut off. */
+  .topnav { order: 1; width: 100%; margin-left: 0; flex-wrap: wrap; }
+  .app { grid-template-columns: minmax(0, 1fr); }
+  .topnav { gap: 0; }
+  .topnav a { white-space: nowrap; padding: 8px; }
+  .main { padding: 12px; }
+  /* In the page flow, so it never covers the content. */
+  .settings-link { position: static; margin: 0 0 12px 12px; }
+  .card { overflow-x: auto; }
+  .kv { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .kv dd { margin-bottom: 8px; overflow-wrap: anywhere; }
+}
+
+/* A badge never breaks inside a word or gets narrower than its longest word;
+   the text beside it wraps instead. */
+.badge { overflow-wrap: normal; word-break: keep-all; min-width: min-content; text-align: center; }
+.list-item .top > .title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.list-item .top > .badge { max-width: 38%; }
+
+/* Payments */
+.badge.processing { color: var(--info); border-color: var(--info); }
+:root { --pay-bad: #b91c1c; }
+:root[data-theme="dark"] { --pay-bad: #f87171; }
+.badge.payment_returned { color: var(--pay-bad); border-color: var(--pay-bad); }
+.pay-state { font-weight: 700; font-size: 18px; margin: 0 0 6px; }
+.pay-state.ok { color: var(--ok); }
+.pay-state.bad { color: var(--pay-bad); }
+.sim-note { font-size: 12px; margin: 10px 0 0; }
+.banner p { margin: 0 0 8px; }
+.dialog {
+  width: min(440px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  overflow: auto;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 20px;
+}
+.dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+.dialog h2 { margin: 0 0 8px; font-size: 18px; }

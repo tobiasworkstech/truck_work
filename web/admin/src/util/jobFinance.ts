@@ -35,6 +35,9 @@ export function financeBadgeClass(status: string): string {
       return 'pending';
     case 'draft':
       return 'accepted';
+    case 'processing':
+    case 'payment_returned':
+      return status;
     default:
       return 'rejected';
   }

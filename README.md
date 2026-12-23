@@ -50,19 +50,28 @@ Open-source dispatch, ticketing and invoicing for trucking operations.
 - Follow jobs on a board with their status and the status of the invoice and payout.
 - See drivers on a live map and measure distances.
 - Review tickets with photos and notes, and keep a registry of trucks and their status.
-- Set invoice amounts, download invoices as PDF or CSV, and set and mark driver payouts paid.
+- Order several loads at once, on a repeating schedule if wanted.
+- See reported problems, move a job under way to another driver, and pick from suggested drivers.
+- See waiting time and the charges it suggests for invoices and payouts.
+- See unsafe vehicle inspections, assign trucks, message the driver of a job, and resolve tickets a customer disputes.
+- Decide on drivers' trip expenses, record settlement adjustments and download statements.
+- Set invoice amounts, download invoices as PDF or CSV, and set and mark driver payouts paid (or pay them through the [simulated bank](#simulated-payments)).
 - Onboard drivers and customers with their own sign-in (needs authentication switched on).
 
 **Drivers (Flutter app, iOS and Android)**
 
 - Accept or reject offered jobs and walk through the trip step by step.
 - Take pickup and dropoff photos, add notes and see your payouts.
-- Share your position while the app is in the foreground.
+- Report a problem with a photo, also without signal.
+- Share your position while a trip is under way, also with the app in the background.
+- Check the truck before a trip, message dispatch, send expenses with a receipt photo and read your settlement statement.
 
 **Customers (web portal and Flutter app)**
 
-- See your jobs and invoices and download invoice PDFs. There is no online payment.
+- See your jobs and invoices and download invoice PDFs. Paying an invoice exists only against a [simulated bank](#simulated-payments); no real money moves.
+- Request a haul, follow your orders and see when the truck should arrive.
 - In the app, follow the truck on a map and see ticket photos.
+- Confirm a completed ticket or dispute it; a disputed invoice is on hold until staff resolve it.
 
 **Operators**
 
@@ -252,6 +261,64 @@ pkill -f 'flutter_tools.snapshot run'  # stop Flutter runs started by rebuild.sh
 If something does not work, see [Troubleshooting](#troubleshooting).
 
 ### Upgrading from an earlier checkout
+
+#### From 0.1.0 to 0.2.0
+
+Database migrations run by themselves when the services start. They only go forward, so **back up first**. There is no downgrade: to go back, restore the backup and run 0.1.0 (see below). Run the commands in the clone directory.
+
+1. With the old stack still running, back up both databases and the ticket photos:
+
+   ```bash
+   docker compose exec -T postgres pg_dump -U truckwork -Fc truckwork > truckwork.dump
+   docker compose exec -T postgres pg_dump -U truckwork -Fc keycloak > keycloak.dump
+   docker compose cp minio:/data ./minio-backup
+   ```
+
+   These files hold personal data. Do not commit them, and move them somewhere safe. If the photo volume is ever lost, put the photos back before `make up` with `docker compose create minio && docker compose cp ./minio-backup/. minio:/data`.
+
+2. Stop, update, rebuild and start. `make up` alone does not rebuild existing images.
+
+   ```bash
+   docker compose --profile "*" down   # keeps the data
+   git fetch --tags && git checkout v0.2.0
+   docker compose build
+   make up
+   ```
+
+   Start with the same settings as before: if you ran `AUTH_ENABLED=true make up`, do that again. `./rebuild.sh` builds by itself.
+
+3. **Keycloak, for the phone apps.** A realm imported by 0.1.0 keeps its old users, and the apps cannot sign the demo users in until they have the `offline_access` role:
+
+   ```bash
+   docker compose exec keycloak /opt/keycloak/bin/kcadm.sh config credentials --server http://localhost:8080 --realm master --user admin --password admin
+   for u in alice bob joe peter carol; do
+     docker compose exec keycloak /opt/keycloak/bin/kcadm.sh add-roles -r truckwork --uusername "$u" --rolename offline_access
+   done
+   ```
+
+   Use your own admin password if you changed it. Users created in the app (or in Keycloak's admin console) already have the role through the realm's default role.
+
+4. Rebuild and reinstall both mobile apps from 0.2.0.
+
+Jobs, tickets, photos, invoices and payouts are kept. Jobs from 0.1.0 have an empty timeline, and an offer that was open during the upgrade does not expire.
+
+#### Going back to 0.1.0
+
+This throws away everything written after the backup.
+
+```bash
+docker compose --profile "*" down
+git checkout v0.1.0
+docker compose build
+docker compose up -d --wait postgres
+docker compose exec -T postgres pg_restore -U truckwork -d postgres --clean --if-exists --create < truckwork.dump
+docker compose exec -T postgres pg_restore -U truckwork -d postgres --clean --if-exists --create < keycloak.dump
+make up
+```
+
+[New settings](#configuration) all have defaults, so an existing `.env` keeps working. Client changes are listed in the [changelog](./CHANGELOG.md).
+
+#### From a checkout that still used PostgreSQL 16
 
 PostgreSQL moved from 16 to 19 and now uses a new volume, `postgres19-data`. The new database starts empty. The old `postgres-data` volume is left alone. To carry data over, dump it with the old image and restore it into the new one; this has not been run as part of the release, so try it on a copy first:
 
@@ -517,6 +584,10 @@ The web apps show their buttons when `DEV_LOGIN_ENABLED` is true; the mobile app
 
 The admin app (`web/admin`) has a dashboard with a live map, jobs, tickets, trucks, invoices, payouts, customers and drivers. The customer portal (`web/customer`) lists the customer's jobs and invoices. Compose serves both with the Vite development server. Both call the API gateway directly (`VITE_GATEWAY_URL`, default `http://localhost:8090`) with `credentials: 'include'`; signing in goes through the gateway, which keeps the session in an encrypted HttpOnly cookie.
 
+Booking requests are handled in the admin app at `/bookings`, and `/board` is the dispatch board. In the customer portal, `/request` asks for a haul and `/requests` follows or withdraws requests.
+
+The admin app lists orders and repeating schedules at `/orders` and open problem reports at `/problems`; the job page holds problems, waiting time and reassignment. The customer portal shows order progress at `/orders`, and an arrival time on a job while the truck is driving.
+
 ### Flutter apps
 
 Native iOS and Android driver and customer apps live under `mobile/`, a Melos workspace.
@@ -544,6 +615,12 @@ Complete trip             → ticket /complete + job → completed
 ```
 
 Photo gate: closing the ticket requires ≥2 photos. Drivers can also **PATCH** their notes mid-trip via the new `PATCH /tickets/{id}` endpoint (a "Save notes" button on the ticket capture screen) so anything they type survives navigation and a final `/complete` with empty notes.
+
+**Offline trips.** Status changes, notes, photos and ticket completion are saved on the device and sent in order once there is signal, including after an app restart. Each driver's queue is separate and is only sent with their own sign-in. If the server refuses an action, that job's queue stops and the driver can retry or discard it. Location pings are not queued.
+
+Drivers can go on or off duty, see how long an offer has left, give a reason when rejecting, and report a problem with a photo. Customers can request a haul, follow or withdraw requests, follow their orders, and see a job timeline and arrival time.
+
+A problem report is sent through the same offline queue, but does not wait for, or hold up, the job's other actions. When a job is moved to another driver, the first driver's unsent actions for it are refused and can be discarded.
 
 ### Run the driver app as Bob
 
@@ -634,7 +711,9 @@ cd mobile/apps/driver && flutter run -d emulator-5554
 cd mobile/apps/customer && flutter run -d emulator-5554
 ```
 
-`ApiEnv` already swaps `localhost → 10.0.2.2` on Android, the cleartext network-security-config whitelists `10.0.2.2` / `localhost` / `127.0.0.1`, and `appAuthRedirectScheme` is set on both apps' `build.gradle.kts` to match the iOS URL scheme. No further config is needed.
+`ApiEnv` already swaps `localhost → 10.0.2.2` on Android, the cleartext network-security-config whitelists `10.0.2.2` / `localhost` / `127.0.0.1`, and `appAuthRedirectScheme` is set on both apps' `build.gradle.kts` to match the iOS URL scheme.
+
+Dev login needs nothing more. Signing in with Keycloak on the emulator also needs `adb reverse tcp:8080 tcp:8080`: the Compose Keycloak names itself `http://localhost:8080`, so its sign-in page is opened at that address inside the emulator.
 
 #### Physical Android phone
 
@@ -691,12 +770,14 @@ In the tables, **change** marks values that must be changed before anyone else c
 | `OIDC_CLIENT_SECRET` | empty | gateway | **secret**, only for a confidential client. Not passed by Compose |
 | `OIDC_REDIRECT_URL` | `http://localhost:8090/oauth/callback` | gateway | sign-in callback. Not passed by Compose |
 | `POST_LOGIN_REDIRECT` | `http://localhost:5175` | gateway | where to go after sign-in. Not passed by Compose |
-| `SESSION_KEY` | development key | gateway | **secret, change**: encrypts the session cookie |
+| `SESSION_KEY` | development key | gateway | **secret, change**: encrypts the session cookies; the same on every gateway replica |
 | `KEYCLOAK_ADMIN_URL`, `KEYCLOAK_REALM` | set in Compose, `truckwork` | dispatch | onboarding of new users |
 | `KEYCLOAK_ADMIN`, `KEYCLOAK_ADMIN_PASSWORD` | development values | Keycloak, dispatch | **secret, change** |
 | `KEYCLOAK_SA_CLIENT_ID`, `KEYCLOAK_SA_CLIENT_SECRET` | empty | dispatch | **secret**: service account instead of the admin. Not passed by Compose |
 | `KEYCLOAK_DB` | `keycloak` | Keycloak | database name |
 | `LOGIN_URL` | gateway sign-in URL | dispatch | link in the invite email. Fixed in Compose |
+
+**Web sessions.** The gateway keeps the access token and the refresh token in two encrypted HttpOnly cookies and renews the access token shortly before it expires, so a user stays signed in while the app is in use, up to the realm's limits: 30 minutes idle and 10 hours in all. A visible page that polls counts as use; a hidden tab does not poll. When the session ends, the web app asks the user to sign in again. If Keycloak cannot be reached, a still valid token keeps working and an expired one gets `503`, without signing anyone out. The realm keeps used refresh tokens valid (`revokeRefreshToken: false`); with rotation turned on, run a single gateway or pin each browser to one.
 
 ### Gateway and HTTP
 
@@ -710,6 +791,15 @@ In the tables, **change** marks values that must be changed before anyone else c
 | `MAX_REQUEST_BYTES` | 25 MB | gateway | body limit. Not passed by Compose |
 | `READ_HEADER_TIMEOUT`, `READ_TIMEOUT`, `WRITE_TIMEOUT`, `IDLE_TIMEOUT` | 5s, 60s, 60s, 120s | gateway | server timeouts. Not passed by Compose |
 | `DISPATCH_URL`, `TICKET_URL`, `TRACKING_URL`, `TRUCK_URL`, `INVOICE_URL`, `PAYOUT_URL`, `NOTIFICATION_URL` | Compose service names | gateway, Vite, ticket (`TRACKING_URL`) | where to find the services |
+| `PAYMENT_PROVIDER` | `none` | invoice, payout | `none` or `sim` (the SIMULATED bank). See [Simulated payments](#simulated-payments) |
+| `INSECURE_ALLOW_SIM_BANK` | `false` | invoice, payout | `sim` refuses to start without `true` |
+| `BANK_URL`, `BANK_API_KEY`, `BANK_WEBHOOK_SECRET` | `http://127.0.0.1:8099`, empty, empty | invoice, payout | the simulated bank; key and secret are required with `sim` |
+| `PAYMENT_POLL_INTERVAL` | `30s` | invoice, payout | how often unanswered payments are checked |
+| `STAFF_EMAIL` | `billing@truckwork.local` | notification | where a returned payment is reported |
+| `OFFER_TTL` | `15m` | dispatch | how long a job offer stands (Go duration); `0` turns expiry off |
+| `DETENTION_FREE_MINUTES` | `30` | dispatch | waiting time on site that is not charged |
+| `DETENTION_RATE_CENTS_PER_HOUR`, `DETENTION_DRIVER_RATE_CENTS_PER_HOUR` | `0`, `0` | dispatch | suggested waiting charge and driver pay; they never change an amount. A negative or unreadable value stops the service |
+| `ORDER_SCHEDULE_INTERVAL` | `1m` | dispatch | how often repeating orders are checked |
 | `INTERNAL_API_TOKEN` | development value | dispatch, notification | **secret, change**: contact lookup between services |
 | `CONTACTS_URL` | dispatch-svc | notification | where to look up contacts. Fixed in Compose |
 
@@ -720,8 +810,8 @@ In the tables, **change** marks values that must be changed before anyone else c
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | development values | Postgres, Compose DSN | **secret, change** the password |
 | `POSTGRES_DSN` | built from the above | all services | connection string (**secret**) |
 | `NATS_URL` | the cluster | all services | NATS servers |
-| `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD` | development values | MinIO, ticket, invoice | **secret, change** |
-| `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET`, `MINIO_USE_SSL`, `MINIO_REGION` | local MinIO, bucket `tickets` | ticket, invoice | object store connection |
+| `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD` | development values | MinIO, ticket, invoice, dispatch | **secret, change** |
+| `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET`, `MINIO_USE_SSL`, `MINIO_REGION` | local MinIO, bucket `tickets` | ticket, invoice, dispatch (incident photos) | object store connection |
 
 ### Notifications
 
@@ -735,7 +825,7 @@ In the tables, **change** marks values that must be changed before anyone else c
 
 | Name | Default | Used by | Meaning |
 |------|---------|---------|---------|
-| `OSRM_BASE_URL` | public OSRM demo server | ticket | route distance and duration |
+| `OSRM_BASE_URL` | ticket: public OSRM demo server; tracking: empty | ticket, tracking | route distance and duration; arrival times. Without it tracking estimates from straight-line distance. Setting it sends live positions to that server |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | the collector | all services | traces; empty turns them off |
 | `OTEL_SERVICE_NAME`, `OTEL_TRACES_SAMPLER_ARG` | service name, all | all services | trace naming and sampling. Not passed by Compose |
 | `LOG_LEVEL` | `info` | all services | `debug`, `info`, `warn`, `error` |
@@ -768,7 +858,7 @@ Auth is off by default, so you can run the stack without touching Keycloak.
 The `truckwork` realm is **automatically imported** from `deploy/keycloak/realm-export.json` on the first Keycloak container start (`--import-realm` flag). The export includes:
 
 - `truckwork` realm (`sslRequired=none` for dev HTTP)
-- `truckwork-api` public client with redirect URIs for all three web SPAs and both Flutter URL schemes
+- `truckwork-api` public client with redirect URIs for both web apps, the gateway and both Flutter URL schemes
 - Audience mapper (`aud=truckwork-api`) required by `pkg/auth.NewVerifier`
 - Roles: `admin`, `dispatcher`, `driver`, `customer`
 - Seed users: see [Signing in](#signing-in)
@@ -778,7 +868,7 @@ The `truckwork` realm is **automatically imported** from `deploy/keycloak/realm-
 #### Getting a token for manual testing
 
 ```bash
-# Password grant (dev only — direct access grants enabled for all three seed users)
+# Password grant (dev only — direct access grants are enabled for the client)
 for u in alice bob carol; do
   echo "$u: $(curl -s -X POST http://localhost:8080/realms/truckwork/protocol/openid-connect/token \
     -d grant_type=password -d client_id=truckwork-api \
@@ -809,7 +899,7 @@ $EXEC get users -r truckwork -q username=dave --fields id   # → use as driver_
 
 #### Add the Flutter mobile redirects to the existing client
 
-The `mobile/apps/{driver,customer}` apps use OIDC PKCE via `flutter_appauth` and **share the existing `truckwork-api` public client** with the web SPAs. You only need to add their custom-scheme redirect URIs to that client:
+The `mobile/apps/{driver,customer}` apps use OIDC PKCE via `flutter_appauth` and **share the existing `truckwork-api` public client** with the web apps. The imported realm already has their custom-scheme redirect URIs; run this only for a client that lacks them. It replaces the whole list:
 
 ```bash
 KC=truck_work-keycloak-1
@@ -824,6 +914,8 @@ CLIENT_UUID=$($EXEC get clients -r truckwork -q clientId=truckwork-api \
 $EXEC update clients/$CLIENT_UUID -r truckwork -s 'redirectUris=[
   "http://localhost:5173/*",
   "http://localhost:3000/*",
+  "http://localhost:5175/*",
+  "http://localhost:8090/*",
   "http://localhost/*",
   "com.tobiasworkstech.truckworkdriver:/oauth2redirect",
   "com.tobiasworkstech.truckworkcustomer:/oauth2redirect"
@@ -871,7 +963,7 @@ In the tables, "own" means the server only returns or changes the caller's recor
 |--------|------|---------|
 | GET | `/oauth/login?return_to=` | start sign-in (PKCE). `return_to` must be a path on the gateway or an address whose origin is in `ALLOWED_ORIGINS`; anything else goes to `POST_LOGIN_REDIRECT` |
 | GET | `/oauth/callback` | finish sign-in and set the cookie |
-| POST | `/oauth/logout?return_to=` | clear the cookie and continue to the Keycloak sign-out page. Needs an allowed origin; `return_to` is checked as for sign-in |
+| POST | `/oauth/logout?return_to=` | end the Keycloak session, clear the cookies and continue to the Keycloak sign-out page. Needs an allowed origin; `return_to` is checked as for sign-in |
 | GET | `/oauth/me` | who is signed in |
 | GET | `/oauth/health` | liveness |
 
@@ -882,17 +974,49 @@ In the tables, "own" means the server only returns or changes the caller's recor
 | GET | `/jobs` | dispatcher, admin; driver and customer (own) | list, filter by `status`, `driver_id`, `customer_id`; each job carries `customer_name` and `driver_name` |
 | POST | `/jobs` | dispatcher, admin | create |
 | GET | `/jobs/{id}` | dispatcher, admin; driver and customer (own) | one job, with `customer_name` and `driver_name` (names only) |
-| POST | `/jobs/{id}/assign` | dispatcher, admin | offer to a driver |
-| POST | `/jobs/{id}/accept` | driver (own offer, else `403`), dispatcher, admin | accept |
-| POST | `/jobs/{id}/reject` | driver (own offer, else `403`), dispatcher, admin | reject |
-| POST | `/jobs/{id}/status` | driver (own, else `403`), dispatcher, admin | move to another status |
+| POST | `/jobs/{id}/assign` | dispatcher, admin | offer to a driver; `warnings` (`off_duty`, `busy`) never block it. An unknown driver is `400` |
+| POST | `/jobs/{id}/accept` | driver (own offer, else `403`), dispatcher, admin | accept; `409` once the offer has expired |
+| POST | `/jobs/{id}/reject` | driver (own offer, else `403`), dispatcher, admin | reject, optionally with `reason` and `note` |
+| POST | `/jobs/{id}/status` | driver (own, else `403`), dispatcher, admin | move to another status; repeating the current one changes nothing. A cancellation takes `reason` and `note` |
+| GET | `/jobs/{id}/timeline` | as `GET /jobs/{id}` | every status change with time and actor; customers and drivers see less |
+| POST | `/booking-requests` | customer, dispatcher, admin | ask for a haul; at most 20 pending per customer (`429`) |
+| GET | `/booking-requests`, `/booking-requests/{id}` | dispatcher, admin; customer (own) | list (`status`, `cursor`, `limit`) and read |
+| POST | `/booking-requests/{id}/approve` | dispatcher, admin | create the job, optionally at another `scheduled_at` and with `pickup_lat`/`pickup_lng`, `dropoff_lat`/`dropoff_lng` pins |
+| POST | `/booking-requests/{id}/decline` | dispatcher, admin | decline with a `reason` |
+| POST | `/booking-requests/{id}/withdraw` | customer (own) | take a pending request back |
+| GET | `/jobs/{id}/messages` | driver (own job), dispatcher, admin | messages about a job, newest first (`cursor`, `limit`); customers get `404` |
+| POST | `/jobs/{id}/messages` | driver (own job), dispatcher, admin | send `text` (1 to 1000 characters); optional `Idempotency-Key`; `429` over the per-job limits |
+| POST | `/jobs/{id}/messages/read` | driver (own job), dispatcher, admin | mark them read; `GET /jobs` then carries `unread_messages` |
+| POST | `/jobs/{id}/reassign` | dispatcher, admin | move a job under way (`accepted` to `en_route_dropoff`) to `driver_id`, with a `reason`; it becomes an offer again and the previous driver loses access. `409` otherwise or for the same driver |
+| GET | `/jobs/{id}/detention` | dispatcher, admin | waiting time on site and suggested charges. The customer figures cover every driver who waited; `driver_billable_minutes` and `driver_cents` only the current driver |
+| GET | `/jobs/{id}/suggested-drivers` | dispatcher, admin | drivers ordered by duty, workload and distance to the pickup |
+| POST | `/jobs/{id}/incidents` | driver (own job), dispatcher, admin | report a problem: `kind`, `note`, multipart `photo`; optional `Idempotency-Key` |
+| GET | `/jobs/{id}/incidents`, `/incidents/{id}/photo` | driver (own job), dispatcher, admin | problems of a job, photo bytes |
+| GET | `/incidents` | dispatcher, admin | all problems (`status`, `cursor`, `limit`) |
+| POST | `/incidents/{id}/resolve` | dispatcher, admin | close, with an optional `note` |
+| POST | `/orders` | dispatcher, admin | several loads of one haul (`loads_ordered`, 1 to 200), one job each |
+| GET | `/orders`, `/orders/{id}` | dispatcher, admin; customer (own) | orders with load counts (`status`, `cursor`, `limit`) |
+| POST | `/orders/{id}/cancel` | dispatcher, admin | cancel the loads not yet under way |
+| GET, POST | `/order-schedules` | dispatcher, admin | repeat an order on given weekdays at a local time |
+| POST | `/order-schedules/{id}/pause`, `/resume` | dispatcher, admin | stop or restart a schedule |
 | GET, POST | `/customers` | dispatcher, admin | list, create a record |
 | POST | `/customers/onboard` | dispatcher, admin | create a sign-in and a record |
 | GET | `/customers/{id}` | dispatcher, admin | one customer |
 | GET, POST | `/drivers` | dispatcher, admin | list, create a record |
 | POST | `/drivers/onboard` | dispatcher, admin | create a sign-in and a record |
 | GET | `/drivers/{id}` | dispatcher, admin | one driver |
+| PUT | `/drivers/{id}/duty` | dispatcher, admin | set `on_duty` |
+| GET | `/drivers/me` | driver | own record, with `on_duty` and `active_jobs` |
+| PUT | `/drivers/me/duty` | driver | go on or off duty |
 | GET | `/internal/contacts/{sub}` | notification-svc only (shared token) | email and phone of a user. Not for clients |
+
+A driver given a reassigned job sees only the messages sent from then on. Messages are deleted `MESSAGE_RETENTION_DAYS` (default 90) after the job ends; their text is never logged or published.
+
+An order becomes `completed` when no load is left to do and at least one was delivered, and `cancelled` when every load was cancelled.
+
+Incident kinds: `delay`, `breakdown`, `site_closed`, `load_refused`, `other` (needs a note). A scheduled order is created 24 hours ahead.
+
+Reject reasons: `too_far`, `schedule_conflict`, `vehicle_issue`, `hours`, `other`. Cancel reasons: `customer_request`, `weather`, `site_closed`, `no_driver`, `duplicate`, `other`. An unanswered offer returns the job to `pending` after `OFFER_TTL` (default 15 minutes).
 
 Fields:
 
@@ -908,12 +1032,17 @@ A ticket is created when a driver accepts a job.
 
 | Method | Path (under `/api/tickets`) | Who | Purpose |
 |--------|-----------------------------|-----|---------|
-| GET | `/tickets` | dispatcher, admin; driver and customer (own) | list |
-| GET | `/tickets/{id}` | dispatcher, admin; driver and customer (own) | one ticket with photo addresses |
-| POST | `/tickets/{id}/photo` | driver (own), dispatcher, admin | upload: multipart field `photo`, JPEG, PNG, WebP, GIF or HEIC |
+| GET | `/tickets` | dispatcher, admin; driver and customer (own) | list, filter by `job_id`, `review_status` |
+| GET | `/tickets/{id}` | dispatcher, admin; driver and customer (own) | one ticket with `photo_urls`, paths on the gateway such as `/api/tickets/tickets/{id}/photos/0` |
+| POST | `/tickets/{id}/photo` | driver (own), dispatcher, admin | upload: multipart field `photo`, JPEG, PNG, WebP, GIF or HEIC; with an `Idempotency-Key` (UUID) a repeat adds nothing |
 | GET | `/tickets/{id}/photos/{index}` | dispatcher, admin; driver and customer (own) | photo bytes |
 | PATCH | `/tickets/{id}` | driver (own), dispatcher, admin | save `notes` |
-| POST | `/tickets/{id}/complete` | driver (own), dispatcher, admin | close with `notes`; needs two photos |
+| POST | `/tickets/{id}/complete` | driver (own), dispatcher, admin | close with `notes`; needs two photos; `409` if already closed |
+| POST | `/tickets/{id}/confirm` | customer (own) | accept a completed ticket |
+| POST | `/tickets/{id}/dispute` | customer (own) | dispute it with a `reason`; holds the invoice |
+| POST | `/tickets/{id}/resolve` | dispatcher, admin | close a dispute with a `note` and an `outcome`: `upheld` (the customer is right), `adjusted` (something was changed) or `declined` (nothing changes) |
+
+While a dispute is open the invoice has `on_hold: true` and cannot be edited or paid; a payment already under way is not stopped. Every outcome releases the hold. The hold follows the dispute by the time an event takes to arrive, normally under a second.
 
 ### Tracking
 
@@ -922,6 +1051,7 @@ A ticket is created when a driver accepts a job.
 | POST | `/tracking/ping` | driver (own job), dispatcher, admin | send a position |
 | GET | `/tracking/live` | dispatcher, admin | latest position of each driver |
 | GET | `/tracking/history/{jobId}` | dispatcher, admin; driver and customer (own job) | positions of one job |
+| GET | `/tracking/eta/{jobId}` | dispatcher, admin; driver and customer (own job) | arrival time while the driver is heading to the pickup or dropoff, otherwise `404` |
 | GET, POST | `/tracking/geofences` | dispatcher, admin | list, create a zone from GeoJSON |
 | DELETE | `/tracking/geofences/{id}` | dispatcher, admin | delete a zone |
 
@@ -935,17 +1065,26 @@ A ticket is created when a driver accepts a job.
 | POST | `/trucks` | admin | create: `name`, `type`, `status`, optional `location`, `driver_id` |
 | GET | `/trucks/{id}` | admin, dispatcher | one truck |
 | POST | `/trucks/{id}/status` | admin, dispatcher | `available`, `in_use`, `maintenance` or `retired` (final) |
+| PUT | `/trucks/{id}/driver` | admin, dispatcher | `{"driver_id": "<uuid>"}` or `null`; `409` for a retired truck |
+| GET | `/trucks/mine` | driver | the trucks assigned to you |
+| POST | `/trucks/{id}/inspections` | driver (own truck), dispatcher, admin | a pre-trip or post-trip checklist; an unsafe one puts the truck in `maintenance` and emails staff; optional `Idempotency-Key` |
+| GET | `/trucks/{id}/inspections` | driver (own truck and reports), dispatcher, admin | newest first |
+
+The inspection is a simple checklist. It is **not** a legal compliance record such as an FMCSA driver vehicle inspection report.
 
 ### Invoices
 
 | Method | Path (under `/api/invoices`) | Who | Purpose |
 |--------|------------------------------|-----|---------|
-| GET | `/invoices` | admin, dispatcher; customer (own, no drafts) | list |
+| GET | `/invoices` | admin, dispatcher; customer (own, no drafts) | list, filter by `status` |
 | POST | `/invoices` | admin, dispatcher | create |
 | GET | `/invoices/{id}` | admin, dispatcher; customer (own, no drafts) | one invoice |
 | PUT | `/invoices/{id}` | admin, dispatcher | set `amount`; publishes a draft and notifies the customer once |
 | GET | `/invoices/{id}/pdf` | admin, dispatcher; customer (own, no drafts) | PDF |
-| GET | `/invoices/export/csv` | admin, dispatcher | CSV of all invoices |
+| GET | `/invoices/export/csv` | admin, dispatcher | CSV of all invoices, filter by `status` |
+| POST | `/invoices/{id}/pay` | customer (own), admin, dispatcher | [simulated payment](#simulated-payments) of the invoice's amount; `503` without a provider |
+| GET | `/invoices/{id}/payments` | admin, dispatcher | every attempt, newest first |
+| POST | `/invoices/{id}/reopen` | admin, dispatcher | `payment_returned` back to `pending` |
 
 An amount must be above 0, at most 9999999999.99, with up to two decimals.
 
@@ -957,7 +1096,37 @@ An amount must be above 0, at most 9999999999.99, with up to two decimals.
 | POST | `/payouts` | admin, dispatcher | create: `driver_id`, optional `job_id`, `amount` |
 | GET | `/payouts/{id}` | admin, dispatcher; driver (own) | one payout |
 | PUT | `/payouts/{id}` | admin, dispatcher | set `amount` |
-| POST | `/payouts/{id}/pay` | admin, dispatcher | mark paid and notify the driver |
+| POST | `/payouts/{id}/pay` | admin, dispatcher | without a provider: mark paid and notify the driver; with `sim`: start a transfer (`202`, `processing`), `409` until the payout's job is completed |
+| GET | `/payouts/{id}/payments` | admin, dispatcher | every attempt, newest first |
+| POST | `/payouts/{id}/reopen` | admin, dispatcher | `payment_returned` back to `pending` |
+| POST | `/expenses` | driver (own job) | multipart: `job_id`, `kind` (`fuel`, `toll`, `scale`, `other`), `amount_cents`, `note`, `receipt` photo; optional `Idempotency-Key` |
+| GET | `/expenses` | admin, dispatcher; driver (own) | list (`status`, `job_id`, `driver_id`, `cursor`, `limit`) |
+| GET | `/expenses/{id}/receipt` | admin, dispatcher; driver (own) | receipt photo |
+| POST | `/expenses/{id}/approve`, `/reject` | admin, dispatcher | decide; rejecting needs a `note`; `409 payout already sent` |
+| GET | `/settlements`, `/settlements/pdf` | admin, dispatcher (`driver_id`); driver (own) | paid payouts and adjustments from `from` to `to`, at most 92 days |
+| POST | `/settlement-adjustments` | admin, dispatcher | `driver_id`, `amount_cents` (may be negative), `reason`, `date` |
+
+Statement days are counted in `SETTLEMENT_TIMEZONE` (default `UTC`), an IANA name such as `America/Chicago`.
+
+A payout's `total_cents` is its amount plus the approved expenses on it, and that total is what is paid. An approved expense goes on the job's payout; if the driver no longer has the job, or it was cancelled, it goes on a payout of its own (`kind: "expenses"`). **Adjustments only appear on statements. Nothing pays or deducts them.**
+
+### Simulated payments
+
+**Nothing here moves real money.** The only payment provider is `tools/bank-sim`, a made-up bank with no card or account numbers. It is off by default (`PAYMENT_PROVIDER=none`): invoices cannot be paid and `POST /payouts/{id}/pay` just marks the payout paid.
+
+```bash
+make sim-up PAYMENTS=sim   # the sim stack with payments on; bank on 127.0.0.1:18099
+make sim-down
+```
+
+The sim stack seeds the company account with $1,000 and the dev customer with $100,000. Other accounts are opened empty on first use, and the bank has no deposits. `make sim` sees from the API whether payments are on; `make sim PAYMENTS=sim` also fails if they are not. On this stack the bank delivers some webhooks twice or late.
+
+- Invoice and payout JSON carry `payable` and, after an attempt, `payment` (`state`: `processing`, `settled`, `failed` or `returned`; `failure_code`; `simulated`). Drivers never see a failure code; a failed or returned payout reads as not yet paid.
+- With `sim`, a payout for a job can be paid only once the job is completed, so that money never goes to a driver the job could still be moved away from. Until then `payable` is false and staff see `awaiting_completion`.
+- A record is `processing` until the bank settles, then `paid`. A failure puts it back; a late return makes it `payment_returned`. The amount cannot be edited while `processing`, `paid` or `payment_returned`.
+- A pay request may carry `{"expected_amount_cents": 1234}`, the amount the payer confirmed. If the record now holds another amount the answer is `409 {"error":"amount_changed"}` and nothing starts. The body never sets the amount. This also applies to payouts without a provider.
+- A repeated request returns the payment already under way; an `Idempotency-Key` header makes a repeat of a failed attempt return it instead of starting another.
+- The bank reports to `POST /internal/bank/webhook` on each service, signed with `BANK_WEBHOOK_SECRET`. The gateway answers `404` for every `/internal/` path. A poller catches up with missed webhooks and an unreachable bank.
 
 ### Example calls
 
@@ -995,7 +1164,7 @@ The gateway checks the token and passes it on; each service checks it again and 
 
 `config.yml` decides which monitoring containers `make up` starts (`observability.logs`, `metrics`, `trace`, `grafana`; all on by default). Services write metrics, logs and traces either way. In the local stack Grafana uses about 260 MB, Tempo 230 MB, Loki 130 MB, and Vector, the collector and Prometheus about 50 to 65 MB each.
 
-Prometheus scrapes `/metrics` of the seven services (not the gateway). Vector ships container logs to Loki. Services send traces to the collector, which stores them in Tempo. Grafana reads all three and, through a read-only role, Postgres. Metrics are `truckwork_http_requests_total`, `truckwork_http_request_duration_ms` and `truckwork_nats_published_total`, each with a `service` label. A `trace_id` in a log line links to the trace.
+Prometheus scrapes `/metrics` of the seven services (not the gateway). Vector ships container logs to Loki. Services send traces to the collector, which stores them in Tempo. Grafana reads all three and, through a read-only role, Postgres. Metrics are `truckwork_http_requests_total`, `truckwork_http_request_duration_ms` and `truckwork_nats_published_total`, each with a `service` label. Business metrics are refreshed every 30 seconds: `truckwork_jobs{status}`, `truckwork_jobs_late`, `truckwork_incidents_open`, `truckwork_completed_jobs_without_invoice` and `_without_payout`, `truckwork_offer_accept_seconds`, `truckwork_payments{kind,state}` and `truckwork_payments_oldest_processing_seconds{kind}`. They come from the shared database, so take the `max` over replicas. The gateway does not serve a service's `/metrics`. A `trace_id` in a log line links to the trace.
 
 | Dashboard | Shows |
 |-----------|-------|
@@ -1003,6 +1172,7 @@ Prometheus scrapes `/metrics` of the seven services (not the gateway). Vector sh
 | Business Overview | jobs, tickets, invoices, payouts, notifications |
 | Customer Dashboard | one customer's jobs, invoices and notifications |
 | Driver Dashboard | one driver's jobs, pay and positions |
+| Operations | late jobs, open incidents, unbilled jobs, offer times, payments |
 | HTTP Overview | requests, errors and latency per service |
 | NATS Events | published events and publish errors |
 | Traces | recent traces |
@@ -1015,6 +1185,10 @@ Error panels stay empty while there are no errors.
 | `HighHTTPErrorRate` | more than 5% of a route's requests fail with 5xx |
 | `SlowHTTPRequests` | 95th percentile latency above 2 s |
 | `NATSPublishErrors` | publishing an event fails |
+| `LateJobs` | a job is past pickup and not picked up, for 15 minutes |
+| `OpenIncidents` | a reported problem is unresolved for 30 minutes |
+| `CompletedJobsWithoutInvoice`, `CompletedJobsWithoutPayout` | a completed job lacks one, for 15 minutes |
+| `PaymentsStuckProcessing` | a payment has been `processing` for over 15 minutes |
 
 There is no Alertmanager, so **alerts notify nobody**; they are visible in Prometheus ([FR.md](./FR.md#platform-and-operations)).
 
@@ -1034,7 +1208,7 @@ Report vulnerabilities privately, as described in [SECURITY.md](./SECURITY.md).
 
 What the code does:
 
-- Web sign-in uses OpenID Connect with PKCE; the gateway keeps the token in an encrypted, HttpOnly cookie.
+- Web sign-in uses OpenID Connect with PKCE; the gateway keeps the tokens in encrypted, HttpOnly cookies, renews them, and removes those cookies before forwarding a request.
 - Every service verifies the token and checks the role itself; the gateway does not authorize.
 - Drivers and customers are limited to their own records on the server.
 - Services refuse to start with auth off, or with dev login on, unless an explicit insecure switch is set. With auth on, the gateway refuses the development session key.
@@ -1055,7 +1229,7 @@ What it does not do yet: the stack is a development setup with published default
 
 ## Deployment
 
-There is **no production deployment** in this repository: no production Compose file, no published images, no Kubernetes manifests and no backup or alert setup. Version 0.1.0 is a development stack.
+There is **no production deployment** in this repository: no production Compose file, no published images, no Kubernetes manifests and no backup or alert setup. Truck Work is still a development stack.
 
 ### Running it on a server
 
@@ -1087,7 +1261,7 @@ A new major PostgreSQL version cannot read the old data directory; see [Upgradin
 - HTTPS with a real certificate and no published internal ports.
 - Backups of Postgres and MinIO, with a restore that has been tried.
 - Alerts that reach a person.
-- A privacy rule for location history and messages, which are kept forever today.
+- A privacy rule for location history and the notification log, which are kept forever today. Job messages are deleted `MESSAGE_RETENTION_DAYS` (default 90) after the job ends.
 - Your own map tile, geocoding and routing services, or terms that allow your use.
 - A review of [SECURITY.md](./SECURITY.md) and the open items in [FR.md](./FR.md).
 
@@ -1098,18 +1272,21 @@ A new major PostgreSQL version cannot read the old data directory; see [Upgradin
 | Go vet and unit tests | `make vet test-go` | Go | yes |
 | Go integration tests | `make test-go-integration` | a running `make up`, or a throwaway database | yes |
 | Web type check and unit tests | `npm ci && npm run typecheck && npm test` in `web/admin` and `web/customer` | Node 26 | yes |
-| Flutter tests | `flutter pub get && flutter test` in `mobile/packages/core` and `mobile/apps/customer` | Flutter | yes |
+| Flutter tests | `flutter pub get && flutter test` in `mobile/packages/core`, `mobile/apps/customer` and `mobile/apps/driver` | Flutter | yes |
 | Flutter analysis | `flutter analyze` in each app and the package | Flutter | no |
 | Load test | `make k6-dispatch-ticket` ([details](./tests/k6/README.md)) | k6 and a running stack | no |
 | Smoke check | `./verify_services.sh` | a running stack | no |
+| End-to-end role simulation | `make sim-up sim sim-down` ([details](./tools/sim/README.md)) | Docker and Go | no |
 
 Without Docker: `make vet test-go`.
+
+The role simulator plays three customers, a dispatcher, three drivers and billing against its own throwaway stack and audits the result. `make sim SCENARIO=fullday` uses every feature and fails if one was never exercised. All money is SIMULATED. It runs beside the development stack and is for local use only. When testing by hand on that stack, note that an unanswered offer expires after 20 seconds there; start it with `SIM_OFFER_TTL=15m make sim-up` to keep offers open.
 
 `TEST_DATABASE_DSN` must point at a database you can throw away: the tests leave data behind, and running services would publish the events they create. The default is `truckwork_test`, never the development database.
 
 The load test creates records on every run. With auth on it needs a token in `TOKEN`; the dev tokens work only when dev login is on.
 
-Not covered: end-to-end event flows, most web screens, the driver app, and several services have no integration tests ([FR.md](./FR.md#tests-and-ci)).
+CI runs the role simulator's `steady` scenario with payments off and on. Not covered in CI: the other scenarios and fault injection, most web screens, the driver app, and several services have no integration tests ([FR.md](./FR.md#tests-and-ci)).
 
 ## Performance
 
@@ -1151,7 +1328,8 @@ Known limits: the live position query reads the whole history ([FR.md](./FR.md#b
 | **Sign-in** | |
 | No dev-login buttons | they are off by default; see [Dev login](#dev-login). |
 | `403 cross-site request refused` in a web app | its address is not in `ALLOWED_ORIGINS`; scheme, host and port must match exactly. |
-| Signed out after a few minutes | tokens are not refreshed yet ([FR.md](./FR.md#bugs-and-correctness) BUG-17); sign in again. |
+| `503 sign-in service unavailable` in a web app | the gateway cannot reach Keycloak to renew the session; it recovers on its own. |
+| Asked to sign in again | the session was idle for 30 minutes, reached 10 hours, or was ended in Keycloak. |
 | `401` from curl | auth is on: send a token. `403` means the role does not allow it. |
 | `429` | more than 50 requests per second from one client. |
 | **Web and maps** | |
@@ -1175,8 +1353,7 @@ Priorities can change, and none of this has a date.
 
 **Next**
 
-- Stay signed in on web and mobile (BUG-17).
-- Keep sending location in the background and queue it when offline (MOB-01, MOB-02).
+- Queue location while offline (MOB-02), and prove background location on physical phones (MOB-01).
 - Production web build, deployment definition and backups (OPS-01, OPS-02, OPS-03).
 - Security hardening for real deployments (see [FR.md](./FR.md#security)).
 

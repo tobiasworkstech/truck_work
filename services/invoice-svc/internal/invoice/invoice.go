@@ -16,6 +16,7 @@ import (
 	"github.com/tobiasworkstech/truck_work/pkg/audit"
 	"github.com/tobiasworkstech/truck_work/pkg/cursor"
 	"github.com/tobiasworkstech/truck_work/pkg/events"
+	"github.com/tobiasworkstech/truck_work/pkg/payments"
 )
 
 var (
@@ -58,6 +59,18 @@ type Invoice struct {
 	Status     string    `json:"status"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
+	// A suggested waiting charge for staff; never part of Amount, and never
+	// sent to customers.
+	DetentionMinutes        *int   `json:"detention_minutes,omitempty"`
+	DetentionSuggestedCents *int64 `json:"detention_suggested_cents,omitempty"`
+	// Payable: this caller may start a payment now. Payment is the newest
+	// attempt. Both are filled by the handler, only with a payment provider.
+	// OnHold: it cannot be edited or paid. Disputed is for staff, and also
+	// shows a dispute on a paid invoice.
+	OnHold   bool           `json:"on_hold"`
+	Disputed bool           `json:"disputed,omitempty"`
+	Payable  bool           `json:"payable"`
+	Payment  *payments.Info `json:"payment,omitempty"`
 }
 
 type CreateInput struct {
@@ -69,6 +82,7 @@ type CreateInput struct {
 
 type ListFilter struct {
 	CustomerID *string
+	Status     *string
 	HideDrafts bool
 	Limit      int
 	Cursor     cursor.Cursor
@@ -116,17 +130,18 @@ func (r *Repo) List(ctx context.Context, f ListFilter) (Page, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	q := `SELECT id, customer_id, job_id, amount, status, created_at, updated_at
+	q := `SELECT id, customer_id, job_id, amount, status, created_at, updated_at, detention_minutes, detention_suggested_cents, ` + openDispute + `
 		  FROM invoices
 		  WHERE ($1::text IS NULL OR customer_id = $1::uuid)
 		    AND (NOT $5::bool OR status <> 'draft')
+		    AND ($6::text IS NULL OR status = $6)
 		    AND ($2::timestamptz IS NULL
 		         OR created_at < $2::timestamptz
 		         OR (created_at = $2::timestamptz AND id < $3::uuid))
 		  ORDER BY created_at DESC, id DESC
 		  LIMIT $4`
 	rows, err := r.pool.Query(ctx, q,
-		f.CustomerID, nullableCursorTime(f.Cursor), nullableCursorID(f.Cursor), limit+1, f.HideDrafts,
+		f.CustomerID, nullableCursorTime(f.Cursor), nullableCursorID(f.Cursor), limit+1, f.HideDrafts, f.Status,
 	)
 	if err != nil {
 		return Page{}, err
@@ -136,9 +151,11 @@ func (r *Repo) List(ctx context.Context, f ListFilter) (Page, error) {
 	invoices := []Invoice{}
 	for rows.Next() {
 		var inv Invoice
-		if err := rows.Scan(&inv.ID, &inv.CustomerID, &inv.JobID, &inv.Amount, &inv.Status, &inv.CreatedAt, &inv.UpdatedAt); err != nil {
+		var disputed bool
+		if err := rows.Scan(&inv.ID, &inv.CustomerID, &inv.JobID, &inv.Amount, &inv.Status, &inv.CreatedAt, &inv.UpdatedAt, &inv.DetentionMinutes, &inv.DetentionSuggestedCents, &disputed); err != nil {
 			return Page{}, err
 		}
+		inv.applyDispute(disputed)
 		invoices = append(invoices, inv)
 	}
 	if err := rows.Err(); err != nil {
@@ -168,9 +185,11 @@ func nullableCursorID(c cursor.Cursor) any {
 }
 
 func (r *Repo) Get(ctx context.Context, id uuid.UUID) (Invoice, error) {
-	q := `SELECT id, customer_id, job_id, amount, status, created_at, updated_at FROM invoices WHERE id = $1`
+	q := `SELECT id, customer_id, job_id, amount, status, created_at, updated_at, detention_minutes, detention_suggested_cents, ` + openDispute + ` FROM invoices WHERE id = $1`
 	var inv Invoice
-	err := r.pool.QueryRow(ctx, q, id).Scan(&inv.ID, &inv.CustomerID, &inv.JobID, &inv.Amount, &inv.Status, &inv.CreatedAt, &inv.UpdatedAt)
+	var disputed bool
+	err := r.pool.QueryRow(ctx, q, id).Scan(&inv.ID, &inv.CustomerID, &inv.JobID, &inv.Amount, &inv.Status, &inv.CreatedAt, &inv.UpdatedAt, &inv.DetentionMinutes, &inv.DetentionSuggestedCents, &disputed)
+	inv.applyDispute(disputed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return inv, ErrNotFound
 	}
@@ -179,21 +198,30 @@ func (r *Repo) Get(ctx context.Context, id uuid.UUID) (Invoice, error) {
 
 // GetForUpdateTx reads a row and locks it until tx ends.
 func (r *Repo) GetForUpdateTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (Invoice, error) {
-	q := `SELECT id, customer_id, job_id, amount, status, created_at, updated_at FROM invoices WHERE id = $1 FOR UPDATE`
+	q := `SELECT id, customer_id, job_id, amount, status, created_at, updated_at, detention_minutes, detention_suggested_cents FROM invoices WHERE id = $1 FOR UPDATE`
 	var inv Invoice
-	err := tx.QueryRow(ctx, q, id).Scan(&inv.ID, &inv.CustomerID, &inv.JobID, &inv.Amount, &inv.Status, &inv.CreatedAt, &inv.UpdatedAt)
+	err := tx.QueryRow(ctx, q, id).Scan(&inv.ID, &inv.CustomerID, &inv.JobID, &inv.Amount, &inv.Status, &inv.CreatedAt, &inv.UpdatedAt, &inv.DetentionMinutes, &inv.DetentionSuggestedCents)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return inv, ErrNotFound
 	}
-	return inv, err
+	if err != nil {
+		return inv, err
+	}
+	return inv, r.disputedTx(ctx, tx, &inv)
 }
 
 func (r *Repo) UpdateAmountTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, amount float64, status string) (Invoice, error) {
 	q := `UPDATE invoices SET amount = $2, status = $3, updated_at = now() WHERE id = $1
-	      RETURNING id, customer_id, job_id, amount, status, created_at, updated_at`
+	      RETURNING id, customer_id, job_id, amount, status, created_at, updated_at, detention_minutes, detention_suggested_cents`
 	var inv Invoice
-	err := tx.QueryRow(ctx, q, id, amount, status).Scan(&inv.ID, &inv.CustomerID, &inv.JobID, &inv.Amount, &inv.Status, &inv.CreatedAt, &inv.UpdatedAt)
+	err := tx.QueryRow(ctx, q, id, amount, status).Scan(&inv.ID, &inv.CustomerID, &inv.JobID, &inv.Amount, &inv.Status, &inv.CreatedAt, &inv.UpdatedAt, &inv.DetentionMinutes, &inv.DetentionSuggestedCents)
 	return inv, err
+}
+
+// SetStatusTx moves an invoice along its payment.
+func (r *Repo) SetStatusTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, status string) error {
+	_, err := tx.Exec(ctx, `UPDATE invoices SET status = $2, updated_at = now() WHERE id = $1`, id, status)
+	return err
 }
 
 type Service struct {
@@ -248,6 +276,10 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (Invoice, error) {
 		if err := s.repo.CreateTx(ctx, tx, inv); err != nil {
 			return fmt.Errorf("create invoice: %w", err)
 		}
+		// A dispute may be waiting for this job.
+		if err := s.repo.disputedTx(ctx, tx, &inv); err != nil {
+			return err
+		}
 		if err := s.audit.WriteTx(ctx, tx, audit.Entry{
 			Action: "invoice.create", Resource: "invoice",
 			ResourceID: inv.ID, After: inv,
@@ -293,6 +325,28 @@ func (s *Service) CreateFromJob(ctx context.Context, jobID, customerID string) (
 	return inv, nil
 }
 
+// SuggestDetention records the waiting charge suggested for a job's invoice,
+// however the invoice came to be. The amount is not touched.
+func (s *Service) SuggestDetention(ctx context.Context, jobID string, minutes int, cents int64) error {
+	var m *int
+	var c *int64
+	if minutes > 0 {
+		m = &minutes
+	}
+	if cents > 0 {
+		c = &cents
+	}
+	if m == nil && c == nil {
+		return nil
+	}
+	_, err := s.pool.Exec(ctx,
+		`UPDATE invoices SET detention_minutes = $2, detention_suggested_cents = $3 WHERE job_id = $1`, jobID, m, c)
+	if err != nil {
+		return fmt.Errorf("store suggestion: %w", err)
+	}
+	return nil
+}
+
 // SetAmount sets or corrects the amount. A draft moves to pending and is
 // announced with invoices.created, in the same transaction; correcting a
 // pending invoice does not announce it again. The row lock makes concurrent
@@ -310,10 +364,14 @@ func (s *Service) SetAmount(ctx context.Context, id uuid.UUID, amount float64) (
 		if !canSetAmount(before.Status) {
 			return ErrInvalidStatus
 		}
+		if before.OnHold {
+			return ErrOnHold
+		}
 		updated, err = s.repo.UpdateAmountTx(ctx, tx, id, amount, StatusPending)
 		if err != nil {
 			return err
 		}
+		updated.applyDispute(before.Disputed)
 		if err := s.audit.WriteTx(ctx, tx, audit.Entry{
 			Action: "invoice.set_amount", Resource: "invoice",
 			ResourceID: id, Before: before, After: updated,

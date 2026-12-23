@@ -33,7 +33,13 @@ func (c *Consumer) Run(ctx context.Context) error {
 	if err := c.subscribe(ctx, events.SubjectJobCreated, "tracking-jobs-created", c.applyJobCreated); err != nil {
 		return err
 	}
-	return c.subscribe(ctx, events.SubjectJobAssigned, "tracking-jobs-assigned", c.applyJobAssigned)
+	if err := c.subscribe(ctx, events.SubjectJobAssigned, "tracking-jobs-assigned", c.applyJobAssigned); err != nil {
+		return err
+	}
+	if err := c.subscribe(ctx, events.SubjectJobUnassigned, "tracking-jobs-unassigned", c.applyJobUnassigned); err != nil {
+		return err
+	}
+	return c.subscribe(ctx, events.SubjectJobStatusChanged, "tracking-jobs-status", c.applyStatusChanged)
 }
 
 func (c *Consumer) subscribe(ctx context.Context, subject, durable string, handler func(context.Context, []byte) error) error {
@@ -103,7 +109,11 @@ func (c *Consumer) applyJobAssigned(ctx context.Context, data []byte) error {
 	if err != nil {
 		return fmt.Errorf("invalid job_id %q: %w", e.JobID, err)
 	}
-	access := JobAccess{JobID: jobID}
+	access := JobAccess{
+		JobID: jobID, Seq: e.Seq,
+		PickupLat: e.PickupLat, PickupLng: e.PickupLng,
+		DropoffLat: e.DropoffLat, DropoffLng: e.DropoffLng,
+	}
 	if cid, err := uuid.Parse(e.CustomerID); err == nil {
 		access.CustomerID = &cid
 	}
@@ -111,4 +121,36 @@ func (c *Consumer) applyJobAssigned(ctx context.Context, data []byte) error {
 		access.DriverID = &did
 	}
 	return c.repo.UpsertJobAccess(ctx, access)
+}
+
+func (c *Consumer) applyJobUnassigned(ctx context.Context, data []byte) error {
+	var env events.Envelope
+	if err := json.Unmarshal(data, &env); err != nil {
+		return fmt.Errorf("envelope: %w", err)
+	}
+	var e events.JobUnassigned
+	if err := json.Unmarshal(env.Data, &e); err != nil {
+		return fmt.Errorf("payload: %w", err)
+	}
+	jobID, err := uuid.Parse(e.JobID)
+	if err != nil {
+		return fmt.Errorf("invalid job_id %q: %w", e.JobID, err)
+	}
+	return c.repo.RevokeDriver(ctx, jobID, e.Seq)
+}
+
+func (c *Consumer) applyStatusChanged(ctx context.Context, data []byte) error {
+	var env events.Envelope
+	if err := json.Unmarshal(data, &env); err != nil {
+		return fmt.Errorf("envelope: %w", err)
+	}
+	var e events.JobStatusChanged
+	if err := json.Unmarshal(env.Data, &e); err != nil {
+		return fmt.Errorf("payload: %w", err)
+	}
+	jobID, err := uuid.Parse(e.JobID)
+	if err != nil {
+		return fmt.Errorf("invalid job_id %q: %w", e.JobID, err)
+	}
+	return c.repo.SetJobStatus(ctx, jobID, e.To, e.Seq)
 }

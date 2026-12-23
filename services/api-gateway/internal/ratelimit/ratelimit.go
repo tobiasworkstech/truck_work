@@ -14,7 +14,7 @@ import (
 )
 
 type bucket struct {
-	limiter *rate.Limiter
+	limiter  *rate.Limiter
 	lastSeen time.Time
 }
 

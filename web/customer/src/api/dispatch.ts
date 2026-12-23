@@ -40,6 +40,10 @@ export interface Job {
   dropoff_lat?: number | null;
   dropoff_lng?: number | null;
   scheduled_at: string;
+  // Set on the loads of an order.
+  order_id?: string | null;
+  load_number?: number | null;
+  material?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -53,4 +57,52 @@ export const jobsApi = {
     return dispatchApi.get<{ jobs: Job[] }>(`/jobs${qs ? `?${qs}` : ''}`);
   },
   get: (id: string) => dispatchApi.get<Job>(`/jobs/${id}`),
+  timeline: (id: string) =>
+    dispatchApi.get<{ events: TimelineEvent[] }>(`/jobs/${id}/timeline`),
+};
+
+// Customers get no driver ids or notes; reason only comes with a cancellation.
+export interface TimelineEvent {
+  from?: string;
+  to: string;
+  at: string;
+  reason?: string;
+}
+
+export type BookingStatus = 'pending' | 'approved' | 'declined' | 'withdrawn';
+
+export interface NewBookingRequest {
+  // Ignored by the server for a signed-in customer; used only with auth off.
+  customer_id?: string;
+  pickup: string;
+  pickup_lat?: number;
+  pickup_lng?: number;
+  dropoff: string;
+  dropoff_lat?: number;
+  dropoff_lng?: number;
+  material?: string;
+  notes?: string;
+  requested_for: string;
+}
+
+export interface BookingRequest extends NewBookingRequest {
+  id: string;
+  customer_id: string;
+  status: BookingStatus;
+  decline_reason?: string;
+  job_id?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export const bookingsApi = {
+  list: (cursor?: string) => {
+    const q = new URLSearchParams({ limit: '50' });
+    if (cursor) q.set('cursor', cursor);
+    return dispatchApi.get<{ booking_requests: BookingRequest[]; next_cursor?: string }>(
+      `/booking-requests?${q.toString()}`,
+    );
+  },
+  create: (input: NewBookingRequest) => dispatchApi.post<BookingRequest>('/booking-requests', input),
+  withdraw: (id: string) => dispatchApi.post<BookingRequest>(`/booking-requests/${id}/withdraw`),
 };

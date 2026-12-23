@@ -3,9 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:truck_work_core/truck_work_core.dart';
 
-final _invoiceProvider = FutureProvider.autoDispose.family<Invoice, String>((ref, id) {
-  return ref.watch(invoiceApiProvider).get(id);
-});
+import '../payments/invoice_payment.dart';
+import '../widgets/payment_panel.dart';
 
 class InvoiceDetailScreen extends ConsumerWidget {
   const InvoiceDetailScreen({required this.invoiceId, super.key});
@@ -13,13 +12,20 @@ class InvoiceDetailScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final invoiceAsync = ref.watch(_invoiceProvider(invoiceId));
+    final invoiceAsync = ref.watch(invoiceProvider(invoiceId));
+    // Held here so a payment in progress outlives a scrolled-away panel.
+    ref.watch(invoicePaymentProvider(invoiceId));
     return Scaffold(
       appBar: AppBar(title: const Text('Invoice')),
       body: invoiceAsync.when(
+        // A refresh without signal keeps what is on screen.
+        skipError: true,
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => Center(child: Text('Failed to load: $e')),
-        data: (inv) => _Body(invoice: inv, ref: ref),
+        data: (inv) => RefreshIndicator(
+          onRefresh: () async => ref.invalidate(invoiceProvider(invoiceId)),
+          child: _Body(invoice: inv, ref: ref),
+        ),
       ),
     );
   }
@@ -61,6 +67,7 @@ class _Body extends StatelessWidget {
     final accent = _statusColor(theme, invoice.status);
 
     return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(16),
       children: [
         Container(
@@ -77,12 +84,14 @@ class _Body extends StatelessWidget {
                 children: [
                   Icon(_statusIcon(invoice.status), size: 18, color: accent),
                   const SizedBox(width: 8),
-                  StatusBadge.invoice(invoice.status),
+                  Flexible(child: StatusBadge.invoice(invoice.status)),
                 ],
               ),
               const SizedBox(height: 14),
               Text(
-                'Amount due',
+                invoice.payment?.state == PaymentState.settled || invoice.held
+                    ? 'Amount'
+                    : 'Amount due',
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                   letterSpacing: 0.6,
@@ -100,6 +109,7 @@ class _Body extends StatelessWidget {
             ],
           ),
         ),
+        PaymentPanel(invoice: invoice),
         const SizedBox(height: 16),
         Container(
           padding: const EdgeInsets.all(16),
@@ -178,13 +188,15 @@ class _Body extends StatelessWidget {
         'paid' => Icons.check_circle,
         'overdue' => Icons.warning_amber_rounded,
         'sent' => Icons.outbox,
+        'processing' => Icons.hourglass_top,
+        'payment_returned' => Icons.undo,
         _ => Icons.edit_note,
       };
 
   Color _statusColor(ThemeData theme, String? s) => switch (s) {
         'paid' => Colors.green.shade700,
-        'overdue' => theme.colorScheme.error,
-        'sent' => theme.colorScheme.primary,
+        'overdue' || 'payment_returned' => theme.colorScheme.error,
+        'sent' || 'processing' => theme.colorScheme.primary,
         _ => theme.colorScheme.onSurfaceVariant,
       };
 }

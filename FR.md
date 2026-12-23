@@ -2,24 +2,38 @@
 
 What is left to do before and after the first public release. For maintainers and contributors.
 
-Date: 2026-12-21
+Date: 2026-12-23
 
 - **ID**: area and number. Use it in issues and pull requests.
 - **Priority**: P0 before publishing the repository; P1 before production use; P2 next; P3 later.
 - **Effort**: S, M or L, relative size only.
 - Items marked **Unconfirmed** were inferred and not verified in code or at run time.
 
+## Summary
+
+As of 2026-12-23. "Done" and "partly" come from the Status line of an item, which says what was proven and how; an item without one is open.
+
+| Area | Done | Partly | Open |
+|------|------|--------|------|
+| Open source release (OSS) | 1 | 1 | 7 |
+| Bugs and correctness (BUG) | 11 | 0 | 14 |
+| Security (SEC) | 3 | 2 | 10 |
+| Features (FEAT) | 15 | 2 | 16 |
+| Mobile (MOB) | 1 | 1 | 4 |
+| Web (WEB) | 1 | 0 | 4 |
+| Platform and operations (OPS) | 1 | 0 | 16 |
+| Tests and CI (TEST) | 0 | 1 | 4 |
+| Simulation (SIM) | 3 | 4 | 1 |
+| Docs (DOC) | 1 | 0 | 2 |
+| **All 126** | **37** | **11** | **78** |
+
 ## Start here
 
-Before publishing:
+The repository is public and private vulnerability reporting is on. Left from publishing: the social preview image (OSS-11).
 
-- [ ] OSS-02 Enable private vulnerability reporting on the repository
-- [ ] OSS-11 Finish the repository settings
+Next, in this order:
 
-Then, in this order:
-
-- BUG-01: a single bad request can trigger a panic.
-- BUG-17: users are signed out every few minutes.
+- BUG-01: a single bad request from staff can trigger a panic.
 - SEC-09: known fixes exist.
 - OPS-14: nothing can sign in from another machine.
 - BUG-10: needed before running more than one copy of a service.
@@ -69,6 +83,7 @@ No GPL, AGPL, LGPL, SSPL, BUSL or non-commercial license was found in Go, web or
 - Problem: `SECURITY.md:7` names GitHub private reporting as the preferred channel; it is off until enabled in repository settings.
 - Proposed change: Turn it on when the repository is created.
 - Done when: The Security tab shows "Report a vulnerability".
+- Status: done: GitHub reports private vulnerability reporting as enabled (checked 2026-12-23).
 
 **OSS-03 Choose map tile providers for real use**
 
@@ -93,6 +108,7 @@ No GPL, AGPL, LGPL, SSPL, BUSL or non-commercial license was found in Go, web or
 - Problem: These can only be done once the repository exists on GitHub.
 - Proposed change: Upload `presentation_assets/social_preview.png` under Settings, General, Social preview; set the description and topics; confirm that the first CI run is green (the README badge shows no status until the workflow has run).
 - Done when: The preview shows when the repository link is shared and the badge is green.
+- Status: partly done. Description and topics are set and CI is green on `main`; the social preview image is not uploaded (checked 2026-12-23).
 
 - **OSS-07**: Grafana, Loki, Tempo and the MinIO server are AGPL-3.0. They run as separate services and are only referenced by Compose, not linked or redistributed. Say so in the README.
 - **OSS-08**: `docker-compose.yml:210` installs `grafana-assistant-app`, which is not open source, at start. Leave it out by default.
@@ -124,12 +140,16 @@ No GPL, AGPL, LGPL, SSPL, BUSL or non-commercial license was found in Go, web or
 | BUG-23 | ticket-svc migration reads a dispatch-svc table | P2 | S |
 | BUG-24 | `make up` ignores `AUTH_ENABLED` and `DEV_LOGIN_ENABLED` from `.env` | P3 | S |
 | BUG-28 | Dev admin token has a different user ID from the seeded admin | P3 | S |
+| BUG-29 | A rejected job cannot be cancelled | P2 | S |
+| BUG-30 | Ticket photo URLs point at an internal address behind the gateway | P2 | S |
+| BUG-31 | Admin Drivers page shows drivers heading to a dropoff as available | P3 | S |
+| BUG-32 | Settlement PDF shows the driver's ID, not the name | P3 | S |
 
 ### Details
 
 **BUG-01 Creating an invoice without `customer_id` panics**
 
-- Problem: `services/invoice-svc/internal/invoice/invoice.go:180` dereferences `in.CustomerID` without a nil check.
+- Problem: `services/invoice-svc/internal/invoice/invoice.go:262` dereferences `in.CustomerID` without a nil check.
 - Proposed change: Validate required fields and return 400.
 - Done when: A request without `customer_id` returns 400, with a test.
 
@@ -138,18 +158,21 @@ No GPL, AGPL, LGPL, SSPL, BUSL or non-commercial license was found in Go, web or
 - Problem: `services/dispatch-svc/internal/jobs/jobs.go:529-531` allows any same-state transition, and `jobs.go:489-507` then publishes `jobs.completed` again.
 - Proposed change: Treat a same-state request as a no-op.
 - Done when: Repeating the request adds no outbox row.
+- Status: done, proven on the simulation stack: a repeated completion returns 200 and adds no outbox row.
 
 **BUG-04 Staff status change to `accepted` creates no ticket**
 
 - Problem: `services/dispatch-svc/internal/jobs/jobs.go:486-488` publishes only a status change; `jobs.assigned`, which creates the ticket, is published only by `Accept` (`jobs.go:437`).
 - Proposed change: Route that transition through `Accept`, or reject it.
 - Done when: Every accepted job has a ticket.
+- Status: done, proven on the simulation stack: a staff change to `accepted` through the API creates one ticket.
 
 **BUG-05 A completed ticket can be completed again**
 
 - Problem: `services/ticket-svc/internal/tickets/http.go:313-363` has no status check, and `tickets.go:281-286` overwrites `completed_at` and republishes.
 - Proposed change: Update only when not completed; return 409 otherwise.
 - Done when: A second call returns 409 and emits nothing.
+- Status: done, proven on the simulation stack: the simulation audit finds that a completed ticket cannot be completed again.
 
 **BUG-06 Redelivered events send notifications twice**
 
@@ -186,6 +209,7 @@ No GPL, AGPL, LGPL, SSPL, BUSL or non-commercial license was found in Go, web or
 - Problem: `services/payout-svc/internal/payout/payout.go:408` returns a plain error that the handler treats as internal.
 - Proposed change: Use a typed error mapped to 400 or 409.
 - Done when: The request returns a 4xx.
+- Status: done: paying a payout with nothing to pay returns `409 payout has nothing to pay`; covered by a payout integration test.
 
 **BUG-13 Live map query reads all history and shows stale drivers**
 
@@ -204,12 +228,14 @@ No GPL, AGPL, LGPL, SSPL, BUSL or non-commercial license was found in Go, web or
 - Problem: The web session cookie lives as long as the access token (`services/api-gateway/internal/session/session.go:129-140`), the realm sets 300 seconds (`deploy/keycloak/realm-export.json:8`), and `refresh` in `mobile/packages/core/lib/src/auth/keycloak_auth.dart:48` is not called.
 - Proposed change: Store and use refresh tokens in the gateway and the apps.
 - Done when: A session outlasts several token lifetimes.
+- Status: done. Web proven on the simulation stack with real sign-in and a 60 second access token: both web apps stayed signed in past four lifetimes under parallel polling; idle expiry, an administrator logout and sign-out ended the session. Mobile proven with the same lifetime: the driver app on an iOS simulator (real tokens, the sign-in page filled by the test) and the customer app on an Android emulator (through the sign-in page) stayed signed in past many lifetimes. Not tried on physical phones.
 
 **BUG-18 Admin job page can miss the ticket for older jobs**
 
 - Problem: `web/admin/src/api/tickets.ts:48` searches only the first page of tickets.
 - Proposed change: Filter by job ID on the server.
 - Done when: The ticket is found regardless of age.
+- Status: done: the admin job page asks for the ticket by job ID (`GET /tickets?job_id=`). The server filter is tested; the page has not been tried against a long ticket list.
 
 **BUG-19 Status chosen when creating an invoice is ignored**
 
@@ -234,12 +260,14 @@ No GPL, AGPL, LGPL, SSPL, BUSL or non-commercial license was found in Go, web or
 - Problem: `Assign` (`services/dispatch-svc/internal/jobs/jobs.go:404`) emits nothing, so nothing can tell the driver about an offer. The admin text at `web/admin/src/pages/JobDetail.tsx:287` says it publishes `jobs.assigned`.
 - Proposed change: Publish an offered event and correct the text.
 - Done when: An offer produces one event.
+- Status: done, proven on the simulation stack: an offer produces one `jobs.offered` event.
 
 **BUG-23 ticket-svc migration reads a dispatch-svc table**
 
 - Problem: `services/ticket-svc/internal/store/migrations/0003_ticket_customer.sql:1` onward backfills from `jobs`, so on an empty database it depends on start order. Unconfirmed: the restart policy may hide it.
 - Proposed change: Move the backfill out of the schema migration.
 - Done when: ticket-svc starts first on an empty database without errors.
+- Status: done: ticket-svc waits for the `jobs` table before that migration (`services/ticket-svc/internal/store/migrate.go`).
 
 **BUG-24 `make up` ignores `AUTH_ENABLED` from `.env`**
 
@@ -252,6 +280,33 @@ No GPL, AGPL, LGPL, SSPL, BUSL or non-commercial license was found in Go, web or
 - Problem: `pkg/auth/jwt.go:109` uses a placeholder ID, so audit entries do not match the seeded admin.
 - Proposed change: Use the seeded ID, and keep the mobile dev login in step.
 - Done when: Audit entries from the dev admin token carry the seeded admin's ID.
+
+**BUG-29 A rejected job cannot be cancelled**
+
+- Problem: `validTransition` (`services/dispatch-svc/internal/jobs/jobs.go:528-554`) has no case for `rejected`, so staff get 409. Confirmed on the simulation stack.
+- Proposed change: Allow `rejected` to `cancelled`.
+- Done when: Staff can cancel a rejected job, with the transition in the test matrix.
+- Status: done, proven on the simulation stack: the simulation cancels a rejected job.
+
+**BUG-30 Ticket photo URLs point at an internal address behind the gateway**
+
+- Problem: The gateway sets the upstream host (`services/api-gateway/internal/proxy/proxy.go:77`) and ticket-svc builds `photo_urls` from it (`services/ticket-svc/internal/tickets/http.go:210-217`), so a ticket read through the gateway links to ticket-svc directly. SEC-12 covers only the trusted header.
+- Proposed change: Return relative URLs, or build them from a configured public address.
+- Done when: Photo URLs from a ticket read through the gateway load.
+- Status: done, proven on the simulation stack: photo links are gateway paths and load in the admin and both mobile apps.
+
+**BUG-31 Admin Drivers page shows drivers heading to a dropoff as available**
+
+- Problem: The busy statuses omit `en_route_dropoff` (`web/admin/src/pages/Drivers.tsx:12`).
+- Proposed change: Add it.
+- Done when: A driver on the way to a dropoff shows as busy.
+- Status: done, proven on the simulation stack: the admin app shows a driver heading to the dropoff as busy.
+
+**BUG-32 Settlement PDF shows the driver's ID, not the name**
+
+- Problem: `services/payout-svc/internal/payout/pdf.go` prints the driver's ID. payout-svc stores no names and has no client for the service that does.
+- Proposed change: Send the name to payout-svc with its job events, or add an internal lookup in dispatch-svc.
+- Done when: The statement names the driver.
 
 ## Security
 
@@ -280,6 +335,7 @@ No GPL, AGPL, LGPL, SSPL, BUSL or non-commercial license was found in Go, web or
 - Problem: The gateway sends no ID token hint to the provider logout (`services/api-gateway/internal/oidc/oidc.go`, `logout`), so the provider asks the user to confirm, and its session stays open until they do.
 - Proposed change: Keep the ID token, or a way to end the session server-side, and send the hint.
 - Done when: One click signs the user out of both.
+- Status: done: sign-out ends the Keycloak session with the refresh token, before the browser is sent on. Proven on the simulation stack.
 
 **SEC-05 Grafana anonymous access over a role that can read all tables**
 
@@ -322,16 +378,18 @@ No GPL, AGPL, LGPL, SSPL, BUSL or non-commercial license was found in Go, web or
 - Problem: Whole path prefixes are proxied (`services/api-gateway/cmd/api-gateway/main.go:140`), including each service's `/metrics`.
 - Proposed change: Block operational paths at the gateway.
 - Done when: Those paths return 404.
+- Status: done: the gateway answers `404` for each service's `/metrics` and every `/internal/` path; covered by a gateway test. The gateway's own `/metrics` is still served.
 
 **SEC-12 Photo URLs are built from a client-supplied header**
 
 - Problem: `services/ticket-svc/internal/tickets/http.go:210-211` trusts `X-Forwarded-Host`.
 - Proposed change: Return relative URLs.
 - Done when: The header has no effect.
+- Status: done, proven on the simulation stack: `X-Forwarded-Host` has no effect on photo URLs.
 
 **SEC-13 Internal error text is returned to clients**
 
-- Problem: `services/payout-svc/internal/payout/http.go:192` and `services/tracking-svc/internal/tracking/Handler.go:248` send `err.Error()`.
+- Problem: `services/payout-svc/internal/payout/http.go:241` and `services/tracking-svc/internal/tracking/Handler.go:267` send `err.Error()`.
 - Proposed change: Log the detail and return a generic message.
 - Done when: Database errors never appear in responses.
 
@@ -340,12 +398,14 @@ No GPL, AGPL, LGPL, SSPL, BUSL or non-commercial license was found in Go, web or
 - Problem: `services/tracking-svc/internal/tracking/Handler.go:81` accepts any coordinates and timestamps.
 - Proposed change: Check ranges, timestamp age, job state and rate.
 - Done when: Out-of-range input returns 400.
+- Status: partly done: a missing or out-of-range position returns `400`. Timestamp age, job state and rate per driver are not checked.
 
 **SEC-15 Location and message data is kept forever**
 
 - Problem: Location history (`services/tracking-svc/internal/tracking/Repo.go:72`) and the notification log with recipients have no deletion or retention period.
 - Proposed change: Add configurable retention and document what is collected.
 - Done when: Old rows are removed on schedule.
+- Status: partly done: job messages are deleted `MESSAGE_RETENTION_DAYS` (90) after the job ends. Location history and the notification log are still kept.
 
 **SEC-16 Uploaded photos keep metadata and have no count limit**
 
@@ -386,6 +446,24 @@ No GPL, AGPL, LGPL, SSPL, BUSL or non-commercial license was found in Go, web or
 | FEAT-15 | Operational reports | P3 | M |
 | FEAT-16 | OpenAPI description, API keys and webhooks | P3 | L |
 | FEAT-17 | Customer self-signup | P3 | M |
+| FEAT-18 | Customer booking requests | P2 | M |
+| FEAT-19 | Arrival estimate for the customer | P2 | M |
+| FEAT-20 | Job timeline | P2 | S |
+| FEAT-21 | Waiting time (detention) | P2 | M |
+| FEAT-22 | Reasons for reject and cancel | P2 | S |
+| FEAT-23 | Multi-load orders and repeating jobs | P2 | L |
+| FEAT-24 | Offer expiry and re-offer | P2 | M |
+| FEAT-25 | Driver availability | P2 | S |
+| FEAT-26 | Suggested driver | P3 | M |
+| FEAT-27 | Report a problem from the road | P2 | M |
+| FEAT-28 | Vehicle inspection before and after a shift | P3 | M |
+| FEAT-29 | Messages on a job | P3 | M |
+| FEAT-30 | Customer confirms or disputes a ticket | P3 | M |
+| FEAT-31 | Trip expenses | P3 | M |
+| FEAT-32 | Driver settlement statement | P3 | M |
+| FEAT-33 | Pay invoices and payouts through a payment provider | P2 | L |
+
+Suggested order: FEAT-20, BUG-22, FEAT-22, FEAT-18, FEAT-24, FEAT-25, then pricing (FEAT-01, FEAT-02, FEAT-21).
 
 - **FEAT-01**: Price invoices and payouts from customer and driver rates (flat, per load, mile, hour or ton). Today both are drafted at $0 and typed in by an admin.
 - **FEAT-02**: Several charges per invoice, with tax and integer or decimal money in Go instead of floating point.
@@ -398,12 +476,70 @@ No GPL, AGPL, LGPL, SSPL, BUSL or non-commercial license was found in Go, web or
 - **FEAT-09**: Record weights and material, and use them in pricing.
 - **FEAT-10**: No record carries a company ID. Decide first; see below.
 - **FEAT-11**: Draw zones in the admin app, debounce GPS noise, and act on enter and exit events (move the job to on site, tell the customer the driver arrived, stamp the arrival time on the ticket).
-- **FEAT-12**: Send a push or SMS when a job is offered (after BUG-22). Sending SMS at volume in the US also needs carrier registration.
+- **FEAT-12**: Send a push or SMS when a job is offered (after BUG-22). Sending SMS at volume in the US also needs carrier registration. Status: partly done, the SMS is produced and logged on the simulation stack; delivery through a real provider is not proven and push is not sent.
 - **FEAT-13**: Track service dates, licenses and insurance with reminders.
 - **FEAT-14**: Record driving and rest time.
 - **FEAT-15**: Loads, revenue and driver activity by period.
 - **FEAT-16**: Let other systems integrate without reading the source.
 - **FEAT-17**: Accounts are created only by an operator. Self-signup needs registration in the realm, the `customer` role by default, and creating the customer record on first sign-in.
+
+**FEAT-18 Customer booking requests**
+
+- Problem: `POST /jobs` is staff only (`services/dispatch-svc/internal/jobs/http.go:34`), so a customer cannot ask for a load in the apps.
+- Proposed change: The customer submits a request (pickup, dropoff, material, time); the dispatcher approves it into a job or declines with a reason. Take the customer from the token, not the request body as job creation does (`http.go:59-61`).
+- Done when: A customer can submit and follow a request, and cannot create one for another customer.
+- Status: done, proven on the simulation stack: requested, followed, withdrawn, approved and declined in the web and mobile apps.
+
+**FEAT-20 Job timeline**
+
+- Problem: Jobs keep only `created_at` and `updated_at` (`services/dispatch-svc/internal/jobs/jobs.go:65-66`), with no per-status times; audit entries are written only for create, assign and complete.
+- Proposed change: Store each transition with time and actor, in the same transaction as the status change; show it in the admin and customer apps. Foundation for FEAT-15, FEAT-21 and OPS-18.
+- Done when: Every status change of a job is listed with its time and actor.
+- Status: done, proven on the simulation stack: shown in the admin and customer web apps and the customer mobile app.
+
+**FEAT-22 Reasons for reject and cancel**
+
+- Problem: Reject reads no body (`services/dispatch-svc/internal/jobs/http.go:220-224`), and cancel is only a status value (`http.go:266-268`).
+- Proposed change: Accept a reason for both, store it and show it to the dispatcher.
+- Done when: A rejected or cancelled job shows why.
+- Status: done, proven on the simulation stack: reasons given in the driver and admin apps show to the dispatcher; the customer sees the cancel reason only.
+
+**FEAT-24 Offer expiry and re-offer**
+
+- Problem: An unanswered offer stays `offered` until someone acts; nothing expires it (`services/dispatch-svc/internal/jobs/jobs.go:248-276`).
+- Proposed change: Expire offers after a configurable time, then return the job to the dispatcher's queue or offer it to the next driver. After BUG-22.
+- Done when: An unanswered offer expires and the dispatcher sees it.
+- Status: done, proven on the simulation stack: an offer expires, a late accept is refused and the job returns to the dispatcher. There is no automatic offer to the next driver.
+
+**FEAT-25 Driver availability**
+
+- Problem: `drivers.status` is set to `available` at creation (`services/dispatch-svc/internal/drivers/drivers.go:51`) and nothing updates it. The admin Drivers page derives "busy" from job statuses (see BUG-31).
+- Proposed change: Drivers go on and off duty in the app; warn when offering a job to an off-duty or busy driver. Legal hours are FEAT-14.
+- Done when: The dispatcher sees who is on duty and busy, including drivers heading to a dropoff.
+- Status: done, proven on the simulation stack: drivers go on and off duty in the app and the admin warns about off-duty and busy drivers.
+
+- **FEAT-19**: There is no arrival estimate, only a route estimate on the ticket (`services/ticket-svc/internal/tickets/routing.go:18`). Compute one from the live position and routing; needs BUG-21, and OSS-05 for the routing provider. Status: done, proven on the simulation stack: the arrival time and the "last position" line show in the customer web and mobile apps. The estimate used was the straight-line one; routing through OSRM and use on Android are not proven.
+- **FEAT-21**: Measure time on site beyond a free allowance and propose a charge for the invoice and payout. Needs FEAT-20; pricing through FEAT-01 and FEAT-02. Status: done for the measuring and suggesting part, proven on the simulation stack with a non-zero rate and backdated arrival times: staff see the waiting time and the suggested charge on the job, invoice and payout, fill the amount and save it; customers never receive it. The payout suggestion counts only the waiting of the driver who completed the job. Pricing is still FEAT-01 and FEAT-02.
+- **FEAT-23**: Today each load is a separate job. One order covers N loads of the same pickup, dropoff and material, shared among drivers, with loads done against loads ordered, and can repeat on a schedule. Status: done, proven on the simulation stack: orders created and cancelled in the admin app, progress shown in the admin and customer web and mobile apps, and a repeating schedule that created its order, paused and resumed. Daylight-saving behaviour is covered by tests only.
+- **FEAT-26**: Rank drivers by distance to pickup, availability and current workload; the dispatcher decides. After FEAT-25 and BUG-13. Status: done, proven on the simulation stack for showing the list in the admin assign picker with off-duty drivers last; ordering by distance and workload is covered by tests only.
+- **FEAT-27**: Drivers report a delay, breakdown, closed site or refused load with a note and photo. Flag the job, alert the dispatcher and allow reassignment mid-trip; today only `pending`, `assigned`, `offered` and `rejected` jobs can be reassigned (`services/dispatch-svc/internal/jobs/jobs.go:258-259`). Status: done, proven on the simulation stack: reported from the driver app with a photo while offline, shown and resolved in the admin app, and a job under way moved to another driver while the first one had unsent actions (iOS simulator, dev sign-in; the camera itself, a physical device and Android are not tried). Flagged jobs are shown by a count in the admin menu; no message is sent to the dispatcher.
+- **FEAT-28**: A checklist with defects; an unsafe defect moves the truck to `maintenance`. Relates to FEAT-05 and FEAT-13.
+  - Status: done. Proven on the simulation stack: an unsafe result and return to service through the web apps, and a check with a failed item made offline and then sent once from the driver app on an iOS simulator. An unsafe result was not entered on a phone.
+- **FEAT-29**: Dispatcher and driver messages kept with the job; retention follows SEC-15.
+  - Status: done. Proven on the simulation stack between the admin web app and the driver app on an iOS simulator, including a message written offline and sent once.
+- **FEAT-30**: The customer confirms or disputes a ticket; a dispute holds the invoice until staff resolve it.
+  - Status: done. Proven on the simulation stack: all three outcomes through the web apps; confirm, dispute, held invoice and the staff answer in the customer app on an Android emulator.
+- **FEAT-31**: Fuel, tolls and scale fees with a receipt photo; approved ones are added to the payout.
+  - Status: done. Proven on the simulation stack: a receipt sent once after being offline in the driver app on an iOS simulator, approved, and paid with the payout.
+- **FEAT-32**: Payouts grouped by pay period, with adjustments, as one PDF. Export to accounting tools is FEAT-04.
+  - Status: done. Proven on the simulation stack: statement and PDF with an adjustment in the admin web app, totals and the opened PDF in the driver app on an iOS simulator. Accounting export is FEAT-04.
+
+**FEAT-33 Pay invoices and payouts through a payment provider**
+
+- Problem: Marking a payout paid only changes its status and publishes an event (`services/payout-svc/internal/payout/payout.go:394-447`), invoice routes give customers no way to pay (`services/invoice-svc/internal/invoice/http.go:37-42`), and no route marks an invoice paid. FEAT-03 records payments made elsewhere; this one moves the money.
+- Proposed change: A payment provider interface, off by default, with the simulated bank (SIM-08) as the first provider. A real provider is out of scope.
+- Done when: A customer pays an invoice and staff pay a payout through the provider, each becomes paid only once the transfer settles, and a repeated request or webhook pays once.
+- Status: done with the SIMULATED bank only, proven on the simulation stack through both web apps: a customer pays, staff pay a driver for a completed job, failed and returned payments can be retried, repeated clicks move money once and the ledger balances. In the mobile apps: a customer paid on an Android emulator, including a refused payment tried again and a changed amount, and a driver saw payout totals on an iOS simulator. There is no real provider.
 
 ## Mobile
 
@@ -414,6 +550,7 @@ No GPL, AGPL, LGPL, SSPL, BUSL or non-commercial license was found in Go, web or
 | MOB-03 | Android release builds use debug signing | P1 | S |
 | MOB-05 | Register device tokens for push | P2 | M |
 | MOB-06 | Keep trip progress across restarts | P3 | S |
+| MOB-07 | Queue trip actions made offline | P2 | M |
 
 ### Details
 
@@ -422,6 +559,7 @@ No GPL, AGPL, LGPL, SSPL, BUSL or non-commercial license was found in Go, web or
 - Problem: Settings have no background mode (`mobile/packages/core/lib/src/services/location_tracker.dart:46-49`), and `mobile/apps/driver/lib/screens/job_detail_screen.dart:303-307` stops tracking when the screen is removed.
 - Proposed change: Run tracking for the life of the active job, with platform background support.
 - Done when: Pings continue with the screen closed and the phone locked.
+- Status: built; partly proven. On the simulation stack pings continued with the driver app in the background on an iOS simulator and on an Android emulator, with the indicator or notification shown, and stopped on Android when the job was cancelled. Still to prove: a locked screen, leaving the job screen, and physical phones. A truck that has not moved 10 m sends nothing until the app asks for a fix after 2 minutes, by design (`distanceFilter` and `parkedAfter` in `location_tracker.dart`); that fallback has not been tried on a simulator or phone.
 
 **MOB-02 Failed location pings are lost**
 
@@ -438,6 +576,13 @@ No GPL, AGPL, LGPL, SSPL, BUSL or non-commercial license was found in Go, web or
 - **MOB-05**: Neither app registers for push. Needs a notification plugin, permission request, a place to store device tokens and an authenticated route to register them.
 - **MOB-06**: Client-only trip steps are held in memory.
 
+**MOB-07 Queue trip actions made offline**
+
+- Problem: A trip action sent without a connection has to be kept and replayed without being applied twice. MOB-02 covers only location pings.
+- Proposed change: Queue actions on the device and replay them in order, with idempotency keys on the server. Related: BUG-03, BUG-05.
+- Done when: A trip worked offline reaches the server once after reconnecting.
+- Status: done for the trip flow: a trip worked with the gateway unreachable reached the server once after reconnecting (iOS simulator, dev sign-in; not tried on a physical device or Android). Photo uploads take an `Idempotency-Key`. There is no offline read cache, so a screen first opened without signal shows an error until the connection returns.
+
 ## Web
 
 | ID | Item | Priority | Effort |
@@ -446,11 +591,13 @@ No GPL, AGPL, LGPL, SSPL, BUSL or non-commercial license was found in Go, web or
 | WEB-04 | Accessibility pass | P3 | M |
 | WEB-05 | Translations, currency and units | P3 | M |
 | WEB-07 | Live map labels overlap | P3 | M |
+| WEB-08 | Dispatch board | P2 | M |
 
 - **WEB-02**: `web/customer/src/auth/token.ts` returns a "Dev Customer" identity in all builds.
 - **WEB-04**: Many form labels are not tied to their controls.
 - **WEB-05**: Text is English only and the currency sign is fixed.
 - **WEB-07**: Driver, pickup and dropoff labels cover each other when points are close. Show details on hover or selection, or avoid collisions.
+- **WEB-08**: The admin app has a job list and a summary dashboard, but no dispatch board (`web/admin/src/pages/JobsList.tsx`, `Dashboard.tsx`). One screen with unassigned, offered, active and late jobs by driver, assignment by drag, and a keyboard alternative. Status: done, proven on the simulation stack: offering by drag and by the driver list. Late-job marking is unit tested only.
 
 ## Platform and operations
 
@@ -472,6 +619,7 @@ No GPL, AGPL, LGPL, SSPL, BUSL or non-commercial license was found in Go, web or
 | OPS-15 | Pass the remaining service settings through Compose | P2 | S |
 | OPS-16 | Rate limit on the services themselves | P3 | S |
 | OPS-17 | Let the tracking simulator send a token | P3 | S |
+| OPS-18 | Business metrics and alerts | P2 | S |
 
 ### Details
 
@@ -515,7 +663,9 @@ No GPL, AGPL, LGPL, SSPL, BUSL or non-commercial license was found in Go, web or
 - **OPS-13**: It stops every process whose command line matches `vite`, any `flutter run` and Go service names.
 - **OPS-15**: `TRUSTED_PROXY_CIDRS`, rate limits, timeouts and the Keycloak service account are read by the services but not passed by Compose.
 - **OPS-16**: Only the gateway limits requests; needed before a service port is exposed.
-- **OPS-17**: `simulate_tracking.sh` stops with a message when auth is on.
+- **OPS-17**: `simulate_tracking.sh` stops with a message when auth is on. The role agents (SIM-01) cover the signed-in case.
+- **OPS-18**: Apart from runtime metrics, only HTTP and publish metrics exist (`pkg/metrics/metrics.go:25-48`). Add offer-to-accept time, jobs per status, late jobs, and completed jobs with no invoice or payout, with alerts. No customer or driver IDs as labels.
+  - Status: done. The Operations dashboard was loaded in a throwaway Grafana with Prometheus against the simulation stack and one alert (ServiceDown) was made to fire. The business alert rules pass `promtool` but none was made to fire.
 
 ## Tests and CI
 
@@ -536,9 +686,48 @@ No GPL, AGPL, LGPL, SSPL, BUSL or non-commercial license was found in Go, web or
 - Done when: A pull request with a known-vulnerable module fails.
 
 - **TEST-02**: None of these are built today.
-- **TEST-03**: The make target covers dispatch, payout, invoice and tracking. The notification processor holds a concrete store, so its send and retry paths are hard to unit test.
-- **TEST-04**: Assert job completion produces ticket, invoice and payout, and measure how long consumers take.
+- **TEST-03**: The make target covers dispatch, ticket, payout, invoice and tracking; truck-svc has an integration test that the target does not run. The notification processor holds a concrete store, so its send and retry paths are hard to unit test.
+- **TEST-04**: Assert job completion produces ticket, invoice and payout, and measure how long consumers take. See SIM-01 and SIM-02.
+  - Status: partly done. The auditor (`tools/sim`) checks that every completed job has one ticket, invoice and payout, and passes against the simulation stack. How long consumers take is not measured. The CI job that would run it has not run yet (SIM-02).
 - **TEST-05**: The README lists routes by hand, and there is no OpenAPI description (FEAT-16).
+
+## Simulation
+
+Agents play each role against the real API, so workflows can be tried and checked without people or phones.
+
+| ID | Item | Priority | Effort |
+|----|------|----------|--------|
+| SIM-01 | Role agents: dispatcher, drivers, customer, billing and an auditor | P2 | M |
+| SIM-02 | Run the simulator in CI | P2 | S |
+| SIM-03 | More personas | P2 | M |
+| SIM-04 | Fault injection | P2 | M |
+| SIM-05 | Language-model agents | P3 | L |
+| SIM-06 | Watch a run live | P3 | S |
+| SIM-07 | Replay a recorded trip | P3 | M |
+| SIM-08 | Simulated bank | P2 | M |
+
+### Details
+
+**SIM-01 Role agents**
+
+- Problem: Trying a whole workflow takes several people or devices.
+- Proposed change: Rule-based, seeded agents that act only through the gateway with their own role's token; an auditor checks the outcomes.
+- Done when: A run takes jobs from creation to billing and the auditor reports the result.
+- Status: done, in `tools/sim` (`make sim-up`, `make sim`, `make sim-down`). The steady, busy, trouble and fullday runs pass the audit on the simulation stack with payments off and on; auth-off mode is only unit tested.
+
+- **SIM-02**: A short seeded run on an isolated stack, with the report uploaded. Covers TEST-04 once green.
+  - Status: added, not yet run in CI. The `sim` job in `ci.yml` runs `steady` with payments off and on and uploads the report; the job itself has not run on GitHub.
+- **SIM-03**: More drivers and several customers. With auth on, dev login has only three drivers and one customer (`pkg/auth/jwt.go:105-137`), so use real Keycloak sign-ins created by onboarding rather than adding fixed tokens. Add a yard or fleet manager once FEAT-05 exists.
+  - Status: done, apart from the yard or fleet manager. Two more customers are onboarded through the staff API and sign in to the simulation stack's Keycloak; there are still three drivers.
+- **SIM-04**: Restart a service, stop NATS, delay consumers and duplicate deliveries during a run; the auditor must still find one ticket, invoice and payout per job. Verifies BUG-06, BUG-10 and BUG-11.
+  - Status: mostly done (`-faults`). Runs with each service and the simulated bank restarted, one at a time, and one with NATS paused, passed the audit. The stack's settings have the bank duplicate and reorder some webhooks. Duplicate NATS deliveries are not injected, and consumers are delayed only by restarting them.
+- **SIM-05**: Optional. A model picks the next action from the role's allowed list, to try unscripted behavior and message text (FEAT-29). Off by default and never in CI; needs an API key and a spend limit; synthetic data only; actions pass the same rules, and decisions are recorded so a run can be replayed.
+  - Status: not built.
+- **SIM-06**: A pace that suits the live map and a feed of who did what, for demos and training.
+  - Status: done (`-feed`, `-speed`). The page was viewed during a run.
+- **SIM-07**: Drive an anonymized GPS trace in place of straight-line movement.
+  - Status: partly done. `-record` saves a run's trips and `-replay` drives them again, shown on the simulation stack with altered positions. The positions are made-up demo data; no real or anonymized GPS trace has been driven, and a leg is used only if it ends at that job's destination.
+- **SIM-08**: Company, customer and driver accounts, a double-entry ledger, transfers that settle later or fail, and signed webhooks. No real money or real bank data. With FEAT-33, the auditor (SIM-01) can also check the ledger against invoices and payouts. The bank is in `tools/bank-sim` and tested on its own; connecting it is FEAT-33. Status: done, connected through FEAT-33 and exercised by the simulation.
 
 ## Docs
 
@@ -556,14 +745,12 @@ No GPL, AGPL, LGPL, SSPL, BUSL or non-commercial license was found in Go, web or
 - Proposed change: Write an install and hardening guide with OPS-02.
 - Done when: A new operator can follow it end to end.
 
-- **DOC-02**: `LLD.md` section 10 describes push and notification de-duplication as working (see BUG-06 and BUG-08).
+- **DOC-02**: `LLD.md` section 10 described push and notification de-duplication as working. Status: done, it now says that redelivery can send twice (BUG-06) and that push does not deliver (BUG-08).
 - **DOC-03**: One comment says the gateway routes it and another says it never does.
 
 ## Good first issues
 
 - BUG-01
-- BUG-03
-- BUG-05
 - BUG-19
 - BUG-28
 - OPS-17
@@ -580,6 +767,10 @@ No GPL, AGPL, LGPL, SSPL, BUSL or non-commercial license was found in Go, web or
 - **Map, geocoding and routing providers** (OSS-03, OSS-05).
 - **Supported deployment**: Compose, Kubernetes, or both (OPS-02).
 - **Location retention period** (SEC-15).
+- **Free waiting time and rate** (FEAT-21).
+- **Booking approval**: always by a dispatcher, or can some requests be accepted automatically (FEAT-18).
+- **Offer timeout**, and what happens next (FEAT-24).
+- **Payment provider**: which real one, if any, and who carries fees and returned payments (FEAT-33).
 
 ## Not planned / already done
 

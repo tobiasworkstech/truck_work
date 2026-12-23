@@ -7,8 +7,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tobiasworkstech/truck_work/pkg/auth"
+	"github.com/tobiasworkstech/truck_work/pkg/payments"
 )
 
 // newTestServer wires the real Handler behind the real dev-login auth
@@ -66,6 +68,8 @@ func TestRBAC_CustomerHasNoPayoutAccess(t *testing.T) {
 		{http.MethodGet, payoutID},
 		{http.MethodPut, payoutID},
 		{http.MethodPost, payoutID + "/pay"},
+		{http.MethodGet, payoutID + "/payments"},
+		{http.MethodPost, payoutID + "/reopen"},
 	}
 	for _, c := range cases {
 		if code := do(t, srv, c.method, c.path, "truckwork-dev-customer", `{}`); code != http.StatusForbidden {
@@ -84,6 +88,8 @@ func TestRBAC_DriverCannotMutatePayouts(t *testing.T) {
 		{http.MethodPost, "/payouts"},
 		{http.MethodPut, payoutID},
 		{http.MethodPost, payoutID + "/pay"},
+		{http.MethodGet, payoutID + "/payments"},
+		{http.MethodPost, payoutID + "/reopen"},
 	}
 	for _, c := range cases {
 		if code := do(t, srv, c.method, c.path, "truckwork-dev-driver", `{}`); code != http.StatusForbidden {
@@ -118,6 +124,8 @@ func TestValidation_BadIDIs400(t *testing.T) {
 		{http.MethodGet, "/payouts/not-a-uuid"},
 		{http.MethodPut, "/payouts/not-a-uuid"},
 		{http.MethodPost, "/payouts/not-a-uuid/pay"},
+		{http.MethodGet, "/payouts/not-a-uuid/payments"},
+		{http.MethodPost, "/payouts/not-a-uuid/reopen"},
 	}
 	for _, c := range cases {
 		if code := do(t, srv, c.method, c.path, "truckwork-dev-admin", `{}`); code != http.StatusBadRequest {
@@ -147,5 +155,55 @@ func TestValidation_ListRejectsBadDriverID(t *testing.T) {
 	defer srv.Close()
 	if code := do(t, srv, http.MethodGet, "/payouts?driver_id=nope", "truckwork-dev-admin", ""); code != http.StatusBadRequest {
 		t.Fatalf("GET /payouts?driver_id=nope = %d, want 400", code)
+	}
+}
+
+// A driver's view says only "processing" or "paid" about a payment.
+func TestHideFromDriver(t *testing.T) {
+	now := time.Now()
+	info := func(state string) *payments.Info {
+		return &payments.Info{State: state, FailureCode: "insufficient_funds"}
+	}
+	for _, c := range []struct {
+		status, state       string
+		wantStatus          string
+		wantPayment, paidAt bool
+	}{
+		{"pending", "failed", "pending", false, false},
+		{"payment_returned", "returned", "pending", false, false},
+		{"processing", "processing", "processing", true, false},
+		{"paid", "settled", "paid", true, true},
+	} {
+		p := Payout{Status: c.status, Payable: true, Payment: info(c.state)}
+		if c.paidAt {
+			p.PaidAt = &now
+		}
+		p.hideFromDriver()
+		if p.Status != c.wantStatus || p.Payable || (p.Payment != nil) != c.wantPayment ||
+			(p.Payment != nil && p.Payment.FailureCode != "") {
+			t.Errorf("%s/%s: %+v %+v", c.status, c.state, p, p.Payment)
+		}
+	}
+}
+
+// Unsigned calls to the webhook are refused without a token or a database.
+func TestWebhookNeedsASignature(t *testing.T) {
+	engine := payments.NewEngine(payments.Options{Kind: "payout", WebhookSecret: "s"}, nil,
+		payments.NewSimClient("http://bank.invalid", "k"), nil, nil, nil, nil)
+	mux := http.NewServeMux()
+	NewHandler(nil, slog.New(slog.NewTextHandler(io.Discard, nil))).UsePayments(engine).
+		Register(mux, auth.NewDevVerifier().Middleware)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	for _, token := range []string{"", "truckwork-dev-admin"} {
+		if code := do(t, srv, http.MethodPost, "/internal/bank/webhook", token, `{}`); code != http.StatusUnauthorized {
+			t.Errorf("unsigned webhook (token %q) = %d, want 401", token, code)
+		}
+	}
+	// Without a provider there is no webhook at all.
+	off := newTestServer()
+	defer off.Close()
+	if code := do(t, off, http.MethodPost, "/internal/bank/webhook", "", `{}`); code != http.StatusNotFound {
+		t.Errorf("webhook with no provider = %d, want 404", code)
 	}
 }

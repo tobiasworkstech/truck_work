@@ -12,8 +12,32 @@ import { invoiceResource, Invoice } from '../api/invoices';
 import { payoutResource, Payout } from '../api/payouts';
 import { downloadAuthed } from '../api/downloads';
 import { AuthedImage } from '../components/AuthedImage';
+import { HeldNote } from '../components/HeldNote';
+import { MessagesPanel } from '../components/MessagesPanel';
+import { PayoutExpenses } from '../components/PayoutExpenses';
+import { TicketReview } from '../components/TicketReview';
 import { FlyTo, JobStop, LiveMap, distanceMiles, formatDistance } from '../components/Map/LiveMap';
 import { statusText } from '../util/status';
+import { JobIncidents } from '../components/JobIncidents';
+import { OfferCountdown } from '../components/OfferCountdown';
+import { ReassignDialog } from '../components/ReassignDialog';
+import { SuggestedCharge } from '../components/SuggestedCharge';
+import { PaymentInfo } from '../components/PaymentInfo';
+import {
+  amountLocked,
+  isProcessing,
+  PROCESSING_REFRESH_MS,
+  showSimulatedNote,
+  SIMULATED_NOTE,
+  statusLabel,
+} from '../util/payment';
+import { WaitingTime } from '../components/WaitingTime';
+import { choiceLabel, choiceWarning, driverChoices } from '../util/drivers';
+import { canSetInvoiceAmount } from '../util/amount';
+import { canReassign } from '../util/reassign';
+import { Timeline } from '../components/Timeline';
+import { warningText } from '../util/jobBoard';
+import { CANCEL_REASONS, MAX_REASON_LENGTH } from '../util/reasons';
 
 export function JobDetail() {
   const { id = '' } = useParams();
@@ -45,12 +69,14 @@ export function JobDetail() {
   const invoicesQ = useQuery({
     queryKey: ['invoices'],
     queryFn: () => invoiceResource.list(),
-    refetchInterval: 10000,
+    refetchInterval: (query) =>
+      query.state.data?.items.some((i) => i.job_id === id && isProcessing(i)) ? PROCESSING_REFRESH_MS : 10000,
   });
   const payoutsQ = useQuery({
     queryKey: ['payouts'],
     queryFn: () => payoutResource.list(),
-    refetchInterval: 10000,
+    refetchInterval: (query) =>
+      query.state.data?.items.some((p) => p.job_id === id && isProcessing(p)) ? PROCESSING_REFRESH_MS : 10000,
   });
   const jobInvoice = (invoicesQ.data?.items || []).find((inv) => inv.job_id === id) ?? null;
   const jobPayouts = (payoutsQ.data?.items || []).filter((p) => p.job_id === id);
@@ -69,9 +95,35 @@ export function JobDetail() {
   const [driverId, setDriverId] = useState('');
   const [nextStatus, setNextStatus] = useState<JobStatus>('en_route');
 
+  const timeline = useQuery({
+    queryKey: ['job', id, 'timeline'],
+    queryFn: () => jobsApi.timeline(id),
+    enabled: !!id,
+    // Keeps its pace while the job can still move; the key shares the ['job', id]
+    // prefix so assign and status changes refresh it at once.
+    refetchInterval: jobCompleted ? false : 5000,
+  });
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelNote, setCancelNote] = useState('');
+  const [warning, setWarning] = useState<string | null>(null);
+  const [reassigning, setReassigning] = useState(false);
+  const status = job.data?.status;
+  const reassignable = canReassign(status ?? '');
+  // Without an answer the pickers fall back to the plain driver list.
+  const suggested = useQuery({
+    queryKey: ['job', id, 'suggested-drivers'],
+    queryFn: () => jobsApi.suggestedDrivers(id),
+    enabled: !!status && status !== 'completed' && status !== 'cancelled',
+    refetchInterval: 30_000,
+    retry: false,
+  });
+
   const assign = useMutation({
     mutationFn: () => jobsApi.assign(id, driverId.trim()),
-    onSuccess: () => {
+    onMutate: () => setWarning(null),
+    onSuccess: (result) => {
+      const name = drivers?.find((d) => d.id === result.driver_id)?.name ?? 'the driver';
+      setWarning(warningText(result.warnings, name));
       setDriverId('');
       qc.invalidateQueries({ queryKey: ['job', id] });
       qc.invalidateQueries({ queryKey: ['jobs'] });
@@ -79,19 +131,31 @@ export function JobDetail() {
   });
 
   const setStatus = useMutation({
-    mutationFn: () => jobsApi.setStatus(id, nextStatus),
+    mutationFn: () =>
+      jobsApi.setStatus(
+        id,
+        nextStatus,
+        nextStatus === 'cancelled'
+          ? { reason: cancelReason || undefined, note: cancelNote.trim() || undefined }
+          : {},
+      ),
     onSuccess: () => {
+      setCancelReason('');
+      setCancelNote('');
       qc.invalidateQueries({ queryKey: ['job', id] });
       qc.invalidateQueries({ queryKey: ['jobs'] });
     },
   });
 
   if (job.isLoading) return <p className="muted">Loading…</p>;
-  if (job.error) return <ErrorBox error={job.error} />;
+  // A failed refresh keeps the page, and a half typed message, on screen.
+  if (job.error && !job.data) return <ErrorBox error={job.error} />;
   if (!job.data) return null;
 
   const j = job.data;
   const driver = drivers?.find((d) => d.id === j.driver_id);
+  const choices = driverChoices(drivers ?? [], suggested.data, reassignable ? j.driver_id : null);
+  const preWarning = choiceWarning(choices.find((c) => c.id === driverId));
   const customer = customers?.find((c) => c.id === j.customer_id);
   const live = liveLocations.data?.find((loc) => loc.JobID === j.id);
   const jobStops: JobStop[] = [];
@@ -147,18 +211,27 @@ export function JobDetail() {
             intervalMs={5000}
             lastUpdatedAt={job.dataUpdatedAt}
             paused={jobCompleted}
-            label="Completed · not live"
+            label={jobCompleted ? 'Completed · not live' : 'Live'}
           />
         </div>
         <p>
           <Link to="/jobs">← Back to jobs</Link>
         </p>
+        <ErrorBox error={job.error} />
+        {Boolean(j.unread_messages) && (
+          <p>
+            <button type="button" className="secondary small" onClick={showMessages}>
+              {j.unread_messages} unread {j.unread_messages === 1 ? 'message' : 'messages'}
+            </button>
+          </p>
+        )}
         <table>
           <tbody>
             <tr>
               <th style={{ width: 160 }}>Status</th>
               <td>
-                <StatusBadge status={j.status} />
+                <StatusBadge status={j.status} />{' '}
+                {j.status === 'offered' && <OfferCountdown expiresAt={j.offer_expires_at} />}
               </td>
             </tr>
             <tr>
@@ -167,6 +240,21 @@ export function JobDetail() {
                 <code>{j.id}</code>
               </td>
             </tr>
+            {j.order_id && (
+              <tr>
+                <th>Order</th>
+                <td>
+                  <Link to={`/orders/${j.order_id}`}>{j.order_id.slice(0, 8)}</Link>
+                  {j.load_number != null ? ` · load ${j.load_number}` : ''}
+                </td>
+              </tr>
+            )}
+            {j.material && (
+              <tr>
+                <th>Material</th>
+                <td>{j.material}</td>
+              </tr>
+            )}
             <tr>
               <th>Customer</th>
               <td>
@@ -246,6 +334,27 @@ export function JobDetail() {
         </div>
       )}
 
+      <JobIncidents
+        jobId={id}
+        live={!jobCompleted}
+        driverName={(d) => drivers?.find((x) => x.id === d)?.name ?? d.slice(0, 8)}
+      />
+
+      <WaitingTime jobId={id} atPickup={j.status === 'on_site'} />
+
+      <MessagesPanel key={j.id} jobId={j.id} unread={j.unread_messages} />
+
+      <div className="card">
+        <h2>Timeline</h2>
+        <ErrorBox error={timeline.error} />
+        {timeline.data && (
+          <Timeline
+            events={timeline.data.events ?? []}
+            driverName={(d) => drivers?.find((x) => x.id === d)?.name ?? d.slice(0, 8)}
+          />
+        )}
+      </div>
+
       <TicketCard
         jobId={id}
         jobStatus={j.status}
@@ -261,31 +370,60 @@ export function JobDetail() {
       />
 
       <div className="card">
-        <h2>Assign driver</h2>
+        <h2>{reassignable ? 'Reassign driver' : 'Assign driver'}</h2>
         <ErrorBox error={assign.error} />
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <SearchableSelect
-            value={driverId}
-            onChange={setDriverId}
-            placeholder="Select a driver"
-            style={{ width: '100%' }}
-            options={(drivers || []).map((d) => ({
-              value: d.id,
-              label: `${d.name} (${d.id.slice(0, 8)})`,
-            }))}
-          />
-          <div style={{ display: 'flex', justifyContent: 'flex-start' }}>
-            <button
-              disabled={!driverId.trim() || assign.isPending}
-              onClick={() => assign.mutate()}
-            >
-              Assign
+        <div role="status">{warning && <div className="banner">{warning}</div>}</div>
+        {reassignable ? (
+          <>
+            <button type="button" onClick={() => setReassigning(true)}>
+              Reassign…
             </button>
-          </div>
-        </div>
-        <p className="muted" style={{ fontSize: 12, marginTop: 8 }}>
-          Publishes <code>jobs.assigned</code> — ticket-svc will auto-create a ticket.
-        </p>
+            <p className="muted" style={{ fontSize: 12, marginTop: 8 }}>
+              Moves the job to another driver, who gets a new offer. A reason is required.
+            </p>
+          </>
+        ) : (
+          <>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <SearchableSelect
+                value={driverId}
+                onChange={setDriverId}
+                placeholder="Select a driver"
+                style={{ width: '100%' }}
+                options={choices.map((c) => ({
+                  value: c.id,
+                  label: `${choiceLabel(c)} (${c.id.slice(0, 8)})`,
+                }))}
+              />
+              {preWarning && <div className="banner">{preWarning}</div>}
+              <div style={{ display: 'flex', justifyContent: 'flex-start' }}>
+                <button
+                  disabled={!driverId.trim() || assign.isPending}
+                  onClick={() => assign.mutate()}
+                >
+                  Assign
+                </button>
+              </div>
+            </div>
+            <p className="muted" style={{ fontSize: 12, marginTop: 8 }}>
+              {suggested.data?.length ? 'Suggested drivers are listed first. ' : ''}
+              Sends the driver an offer and an SMS (<code>jobs.offered</code>). The ticket is created when
+              the driver accepts (<code>jobs.assigned</code>).
+            </p>
+          </>
+        )}
+        {reassigning && reassignable && (
+          <ReassignDialog
+            jobId={id}
+            choices={choices}
+            currentDriver={driver?.name ?? 'The current driver'}
+            onClose={() => setReassigning(false)}
+            onDone={(result) => {
+              const name = drivers?.find((d) => d.id === result.driver_id)?.name ?? 'the driver';
+              setWarning(warningText(result.warnings, name));
+            }}
+          />
+        )}
       </div>
 
       <div className="card">
@@ -307,9 +445,39 @@ export function JobDetail() {
             Update
           </button>
         </div>
+        {nextStatus === 'cancelled' && (
+          <div style={{ marginTop: 12, maxWidth: 480 }}>
+            <div className="form-row">
+              <label htmlFor="cancel-reason">Cancel reason</label>
+              <select id="cancel-reason" value={cancelReason} onChange={(e) => setCancelReason(e.target.value)}>
+                <option value="">No reason given</option>
+                {CANCEL_REASONS.map((r) => (
+                  <option key={r.value} value={r.value}>
+                    {r.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="form-row">
+              <label htmlFor="cancel-note">Note (staff only)</label>
+              <textarea
+                id="cancel-note"
+                rows={2}
+                maxLength={MAX_REASON_LENGTH}
+                value={cancelNote}
+                onChange={(e) => setCancelNote(e.target.value)}
+              />
+            </div>
+          </div>
+        )}
       </div>
     </>
   );
+}
+
+function showMessages() {
+  document.getElementById('messages')?.scrollIntoView({ behavior: 'smooth' });
+  document.getElementById('message-text')?.focus({ preventScroll: true });
 }
 
 function TicketCard({
@@ -425,6 +593,8 @@ function TicketCard({
         </tbody>
       </table>
 
+      <TicketReview ticket={t} />
+
       <h3 style={{ marginTop: 16 }}>Photos ({photos.length})</h3>
       {photos.length === 0 ? (
         <p className="muted">No photos uploaded yet.</p>
@@ -444,7 +614,7 @@ function TicketCard({
                 cursor: 'pointer',
                 transition: 'transform 120ms ease, border-color 120ms ease',
               }}
-              onClick={() => window.open(url, '_blank', 'noopener,noreferrer')}
+              onClick={(resolved) => window.open(resolved, '_blank', 'noopener,noreferrer')}
             />
           ))}
         </div>
@@ -540,6 +710,7 @@ function BillingCard({
     if (status === 'paid') return 'completed';
     if (status === 'pending' || status === 'draft') return 'pending';
     if (status === 'overdue' || status === 'cancelled') return 'rejected';
+    if (status === 'processing' || status === 'payment_returned') return status;
     return '';
   };
 
@@ -549,7 +720,7 @@ function BillingCard({
       {loading && !invoice && payouts.length === 0 ? (
         <p className="muted" style={{ padding: 12, textAlign: 'center' }}>Loading…</p>
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+        <div className="billing-grid">
           {/* INVOICE column */}
           <div>
             <h3>Invoice</h3>
@@ -558,7 +729,20 @@ function BillingCard({
                 <tbody>
                   <tr><th style={{ width: 90 }}>ID</th><td><code>{invoice.id.slice(0, 8)}…</code></td></tr>
                   <tr><th>Amount</th><td style={{ fontWeight: 600 }}>${invoice.amount.toFixed(2)}</td></tr>
-                  <tr><th>Status</th><td><span className={`badge ${badge(invoice.status)}`}>{invoice.status}</span></td></tr>
+                  <tr><th>Status</th><td><span className={`badge ${badge(invoice.status)}`}>{statusLabel(invoice.status)}</span>
+                    <HeldNote held={invoice.on_hold} disputed={invoice.disputed} />
+                    <PaymentInfo resource="invoices" record={invoice} />
+                  </td></tr>
+                  {Boolean(invoice.detention_suggested_cents) && (
+                    <tr><td colSpan={2}>
+                      <SuggestedCharge
+                        cents={invoice.detention_suggested_cents}
+                        minutes={invoice.detention_minutes}
+                        amount={invoice.amount}
+                        editable={canSetInvoiceAmount(invoice.status) && !invoice.on_hold}
+                      />
+                    </td></tr>
+                  )}
                   <tr><th>Created</th><td className="muted" style={{ fontSize: 12 }}>
                     {new Date(invoice.created_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
                   </td></tr>
@@ -606,8 +790,20 @@ function BillingCard({
                   {payouts.map((p) => (
                     <tr key={p.id}>
                       <td><code>{p.id.slice(0, 8)}…</code></td>
-                      <td style={{ textAlign: 'right', fontWeight: 600 }}>${p.amount.toFixed(2)}</td>
-                      <td><span className={`badge ${badge(p.status)}`}>{p.status}</span></td>
+                      <td style={{ textAlign: 'right', fontWeight: 600 }}>
+                        ${p.amount.toFixed(2)}
+                        <PayoutExpenses payout={p} />
+                        <SuggestedCharge
+                          cents={p.detention_suggested_cents}
+                          minutes={p.detention_minutes}
+                          amount={p.amount}
+                          editable={p.status === 'draft' || p.status === 'pending'}
+                          locked={Boolean(p.payment) && amountLocked(p.status)}
+                        />
+                      </td>
+                      <td><span className={`badge ${badge(p.status)}`}>{statusLabel(p.status)}</span>
+                        <PaymentInfo resource="payouts" record={p} />
+                      </td>
                     </tr>
                   ))}
                   <tr><td colSpan={3} style={{ paddingTop: 10 }}>
@@ -629,6 +825,9 @@ function BillingCard({
             <p className="muted" style={{ fontSize: 11, marginTop: 8 }}>Job ID: <code>{jobId}</code></p>
           </div>
         </div>
+      )}
+      {[...(invoice ? [invoice] : []), ...payouts].some(showSimulatedNote) && (
+        <p className="muted sim-note">{SIMULATED_NOTE}</p>
       )}
     </div>
   );

@@ -1,7 +1,8 @@
 GO_MODULES := pkg \
               services/api-gateway services/dispatch-svc services/ticket-svc \
               services/tracking-svc services/truck-svc services/invoice-svc \
-              services/payout-svc services/notification-svc
+              services/payout-svc services/notification-svc \
+              tools/bank-sim tools/sim
 
 .PHONY: up down logs ps tidy build build-dispatch build-ticket build-tracking build-truck build-invoice build-payout build-notification \
         run-dispatch run-ticket run-tracking run-truck run-invoice run-payout run-notification docker-dispatch docker-ticket docker-tracking docker-truck docker-invoice docker-payout docker-notification vet \
@@ -9,6 +10,7 @@ GO_MODULES := pkg \
         k6-dispatch-ticket stress \
         test test-go test-go-integration test-web test-mobile \
         tls-dev-cert \
+        sim-up sim sim-down \
         web-install web-dev web-build web-typecheck
 
 # Generate a self-signed dev cert for gateway TLS termination (deploy/tls/,
@@ -44,6 +46,8 @@ tidy:
 	cd services/invoice-svc && go mod tidy
 	cd services/payout-svc && go mod tidy
 	cd services/notification-svc && go mod tidy
+	cd tools/bank-sim && go mod tidy
+	cd tools/sim && go mod tidy
 
 vet:
 	cd pkg && go vet ./...
@@ -55,6 +59,8 @@ vet:
 	cd services/invoice-svc && go vet ./...
 	cd services/payout-svc && go vet ./...
 	cd services/notification-svc && go vet ./...
+	cd tools/bank-sim && go vet ./...
+	cd tools/sim && go vet ./...
 
 # Run every fast test in the repo: Go unit tests across all modules,
 # the web unit tests, and the shared Flutter package tests. Integration
@@ -85,10 +91,14 @@ test-go-integration:
 	@docker compose exec -T postgres sh -c \
 		"psql -U truckwork -d postgres -tAc \"SELECT 1 FROM pg_database WHERE datname='truckwork_test'\" | grep -q 1 \
 		 || createdb -U truckwork truckwork_test" 2>/dev/null || true
+	cd pkg && TEST_DATABASE_DSN="$(TEST_DATABASE_DSN)" go test -tags=integration ./migrate/
 	cd services/dispatch-svc && TEST_DATABASE_DSN="$(TEST_DATABASE_DSN)" go test -tags=integration ./...
+	# After dispatch-svc: the ticket migrations need its tables.
+	cd services/ticket-svc && TEST_DATABASE_DSN="$(TEST_DATABASE_DSN)" go test -tags=integration ./...
 	cd services/payout-svc && TEST_DATABASE_DSN="$(TEST_DATABASE_DSN)" go test -tags=integration ./...
 	cd services/invoice-svc && TEST_DATABASE_DSN="$(TEST_DATABASE_DSN)" go test -tags=integration ./...
 	cd services/tracking-svc && TEST_DATABASE_DSN="$(TEST_DATABASE_DSN)" go test -tags=integration ./...
+	cd services/truck-svc && TEST_DATABASE_DSN="$(TEST_DATABASE_DSN)" go test -tags=integration ./...
 
 test-web:
 	cd web/admin && npm run test
@@ -97,6 +107,7 @@ test-web:
 test-mobile:
 	cd mobile/packages/core && flutter test
 	cd mobile/apps/customer && flutter test
+	cd mobile/apps/driver && flutter test
 
 build: build-gateway build-dispatch build-ticket build-tracking build-truck build-invoice build-payout build-notification
 
@@ -184,6 +195,35 @@ k6-dispatch-ticket:
 # stress N=500`. Requires the dev stack to be up (`make up`).
 stress:
 	N=$${N:-100} bash scripts/stress100.sh
+
+# Role-agent simulator (tools/sim) and its own throwaway stack, compose
+# project truck_work_sim. It runs beside the dev stack: only the gateway
+# (127.0.0.1:18090) and Mailpit (127.0.0.1:18025) are published. The .env file
+# is deliberately not read. See tools/sim/README.md.
+# PAYMENTS=sim turns on payments through the SIMULATED bank (loopback 18099);
+# the default is none. `make sim` detects the mode by itself; with PAYMENTS
+# given it also fails when the stack is not in that mode. SIM_FLAGS adds
+# simulator flags, for example SIM_FLAGS='-feed 127.0.0.1:18100'.
+PAYMENTS ?= none
+SIM_COMPOSE := SIM_PAYMENTS=$(PAYMENTS) docker compose --env-file /dev/null -p truck_work_sim -f docker-compose.sim.yml
+# Unset, the scenario decides: 10, or 30 for fullday.
+JOBS ?=
+SIM_FLAGS ?=
+SEED ?= 1
+SCENARIO ?= steady
+SPEED ?= 60
+
+sim-up:
+	$(SIM_COMPOSE) up -d --build
+	sh scripts/sim-wait.sh
+
+sim:
+	cd tools/sim && go build -o ../../bin/sim .
+	./bin/sim $(if $(JOBS),-jobs $(JOBS)) -seed $(SEED) -scenario $(SCENARIO) -speed $(SPEED) \
+		$(if $(filter command line environment,$(origin PAYMENTS)),-payments $(PAYMENTS)) $(SIM_FLAGS)
+
+sim-down:
+	$(SIM_COMPOSE) down -v --remove-orphans
 
 web-install:
 	cd web/admin && npm install

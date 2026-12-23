@@ -28,6 +28,9 @@ type Config struct {
 	// be set or recipient resolution falls back to user subs.
 	ContactsURL      string
 	InternalAPIToken string
+
+	// StaffEmail receives notices that need a person (a returned payment).
+	StaffEmail string
 }
 
 func Load() Config {
@@ -49,6 +52,7 @@ func Load() Config {
 
 		ContactsURL:      envOr("CONTACTS_URL", ""),
 		InternalAPIToken: envOr("INTERNAL_API_TOKEN", ""),
+		StaffEmail:       envOr("STAFF_EMAIL", "billing@truckwork.local"),
 	}
 }
 

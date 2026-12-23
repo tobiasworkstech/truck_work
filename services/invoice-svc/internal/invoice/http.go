@@ -1,6 +1,7 @@
 package invoice
 
 import (
+	"context"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/tobiasworkstech/truck_work/pkg/auth"
 	"github.com/tobiasworkstech/truck_work/pkg/cursor"
+	"github.com/tobiasworkstech/truck_work/pkg/payments"
 )
 
 type Handler struct {
@@ -20,10 +22,18 @@ type Handler struct {
 	enricher *Enricher
 	fetcher  PhotoFetcher
 	log      *slog.Logger
+	payments *payments.Engine
 }
 
 func NewHandler(svc *Service, enricher *Enricher, fetcher PhotoFetcher, log *slog.Logger) *Handler {
 	return &Handler{svc: svc, enricher: enricher, fetcher: fetcher, log: log}
+}
+
+// UsePayments gives the handler the payment engine. Without it, or with no
+// provider, invoices cannot be paid.
+func (h *Handler) UsePayments(e *payments.Engine) *Handler {
+	h.payments = e
+	return h
 }
 
 func (h *Handler) Register(mux *http.ServeMux, mw func(http.Handler) http.Handler) {
@@ -40,6 +50,13 @@ func (h *Handler) Register(mux *http.ServeMux, mw func(http.Handler) http.Handle
 	mux.Handle("GET /invoices/{id}", wrap([]string{"admin", "dispatcher", "customer"}, h.get))
 	mux.Handle("PUT /invoices/{id}", wrap([]string{"admin", "dispatcher"}, h.setAmount))
 	mux.Handle("GET /invoices/{id}/pdf", wrap([]string{"admin", "dispatcher", "customer"}, h.downloadPDF))
+	mux.Handle("POST /invoices/{id}/pay", wrap([]string{"admin", "dispatcher", "customer"}, h.pay))
+	mux.Handle("GET /invoices/{id}/payments", wrap([]string{"admin", "dispatcher"}, h.listPayments))
+	mux.Handle("POST /invoices/{id}/reopen", wrap([]string{"admin", "dispatcher"}, h.reopen))
+	// The bank calls this directly; its signature is the authentication.
+	if h.payments.Enabled() {
+		mux.Handle(payments.WebhookPath, h.payments.Webhook())
+	}
 }
 
 func roleGuard(roles []string, fn http.HandlerFunc) http.HandlerFunc {
@@ -75,6 +92,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	h.decorate(r.Context(), &inv)
 	writeJSON(w, http.StatusCreated, inv)
 }
 
@@ -99,12 +117,13 @@ func (h *Handler) setAmount(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, ErrNotFound):
 		http.Error(w, "not found", http.StatusNotFound)
-	case errors.Is(err, ErrInvalidStatus):
+	case errors.Is(err, ErrInvalidStatus), errors.Is(err, ErrOnHold):
 		http.Error(w, err.Error(), http.StatusConflict)
 	case err != nil:
 		h.log.ErrorContext(r.Context(), "set invoice amount", "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 	default:
+		h.decorate(r.Context(), &inv)
 		writeJSON(w, http.StatusOK, inv)
 	}
 }
@@ -114,6 +133,9 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	if cid := r.URL.Query().Get("customer_id"); cid != "" {
 		s := cid
 		f.CustomerID = &s
+	}
+	if s := r.URL.Query().Get("status"); s != "" {
+		f.Status = &s
 	}
 	c, _ := auth.ClaimsFromContext(r.Context())
 	if c != nil {
@@ -142,6 +164,16 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	items := make([]*Invoice, len(page.Invoices))
+	for i := range page.Invoices {
+		items[i] = &page.Invoices[i]
+	}
+	h.decorate(r.Context(), items...)
+	if !staffView(c) {
+		for i := range page.Invoices {
+			page.Invoices[i].hideFromCustomer()
+		}
+	}
 	resp := map[string]any{"items": page.Invoices}
 	if next := cursor.Encode(page.Next); next != "" {
 		resp["next_cursor"] = next
@@ -169,6 +201,10 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
+	if c, _ := auth.ClaimsFromContext(r.Context()); !staffView(c) {
+		inv.hideFromCustomer()
+	}
+	h.decorate(r.Context(), &inv)
 	writeJSON(w, http.StatusOK, inv)
 }
 
@@ -223,6 +259,9 @@ func (h *Handler) exportCSV(w http.ResponseWriter, r *http.Request) {
 	if customerID := r.URL.Query().Get("customer_id"); customerID != "" {
 		f.CustomerID = &customerID
 	}
+	if status := r.URL.Query().Get("status"); status != "" {
+		f.Status = &status
+	}
 	// CSV wants every row — page through until the stream ends. The
 	// cursor is opaque so we don't need to ORDER ourselves; List
 	// already does (created_at DESC, id DESC).
@@ -269,6 +308,16 @@ func (h *Handler) exportCSV(w http.ResponseWriter, r *http.Request) {
 	csvWriter.Flush()
 }
 
+// staffView: auth off counts as staff.
+func staffView(c *auth.Claims) bool {
+	return c == nil || auth.HasRole(c, "dispatcher") || auth.HasRole(c, "admin")
+}
+
+func (inv *Invoice) hideFromCustomer() {
+	inv.DetentionMinutes, inv.DetentionSuggestedCents = nil, nil
+	inv.Disputed = false
+}
+
 func writeJSON(w http.ResponseWriter, code int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
@@ -288,4 +337,145 @@ func canAccessInvoice(r *http.Request, inv Invoice) bool {
 		return inv.Status != StatusDraft && inv.CustomerID != nil && *inv.CustomerID == c.Subject
 	}
 	return false
+}
+
+// decorate fills payable and payment. Callers have already checked that the
+// reader may see these invoices. A failed read leaves both off.
+func (h *Handler) decorate(ctx context.Context, invs ...*Invoice) {
+	if !h.payments.Enabled() || len(invs) == 0 {
+		return
+	}
+	ids := make([]uuid.UUID, len(invs))
+	for i, inv := range invs {
+		ids[i] = inv.ID
+	}
+	latest, err := h.payments.Latest(ctx, ids)
+	if err != nil {
+		h.log.ErrorContext(ctx, "read invoice payments", "err", err)
+		return
+	}
+	for _, inv := range invs {
+		inv.Payable = !inv.OnHold && payableStatus(inv.Status, inv.Amount, inv.CustomerID)
+		if p, ok := latest[inv.ID]; ok {
+			inv.Payment = &p
+		}
+	}
+}
+
+// visible loads the invoice named in the path, answering 404 when the caller
+// may not see it.
+func (h *Handler) visible(w http.ResponseWriter, r *http.Request) (Invoice, bool) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		http.Error(w, "invalid id", http.StatusBadRequest)
+		return Invoice{}, false
+	}
+	inv, err := h.svc.Get(r.Context(), id)
+	if errors.Is(err, ErrNotFound) || (err == nil && !canAccessInvoice(r, inv)) {
+		http.Error(w, "not found", http.StatusNotFound)
+		return Invoice{}, false
+	}
+	if err != nil {
+		h.log.ErrorContext(r.Context(), "get invoice", "err", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return Invoice{}, false
+	}
+	return inv, true
+}
+
+// respond writes the invoice as it is now.
+func (h *Handler) respond(w http.ResponseWriter, r *http.Request, id uuid.UUID, code int) {
+	inv, err := h.svc.Get(r.Context(), id)
+	if err != nil {
+		h.log.ErrorContext(r.Context(), "get invoice", "err", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	h.decorate(r.Context(), &inv)
+	if c, _ := auth.ClaimsFromContext(r.Context()); !staffView(c) {
+		inv.hideFromCustomer()
+	}
+	writeJSON(w, code, inv)
+}
+
+// pay starts a payment of the invoice's own amount. The optional body names
+// the amount the payer confirmed, which can only refuse the request.
+func (h *Handler) pay(w http.ResponseWriter, r *http.Request) {
+	key, ok := payments.ClientKey(r)
+	if !ok {
+		http.Error(w, "invalid Idempotency-Key", http.StatusBadRequest)
+		return
+	}
+	inv, ok := h.visible(w, r)
+	if !ok {
+		return
+	}
+	if !h.payments.Enabled() {
+		payments.WriteUnavailable(w)
+		return
+	}
+	expected, err := payments.ExpectedAmount(r)
+	if err != nil {
+		http.Error(w, "invalid body", http.StatusBadRequest)
+		return
+	}
+	paymentID, created, err := h.payments.Start(r.Context(), inv.ID, key, expected)
+	switch {
+	case errors.Is(err, payments.ErrAmountChanged):
+		payments.WriteAmountChanged(w)
+		return
+	case errors.Is(err, payments.ErrAlreadyPaid), errors.Is(err, payments.ErrNotPayable), errors.Is(err, ErrOnHold):
+		http.Error(w, "invoice: "+err.Error(), http.StatusConflict)
+		return
+	case err != nil:
+		h.log.ErrorContext(r.Context(), "start invoice payment", "err", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	if !created {
+		h.respond(w, r, inv.ID, http.StatusOK)
+		return
+	}
+	if err := h.payments.Send(r.Context(), paymentID); err != nil {
+		// The intent stands; the poller retries with the same key.
+		h.log.WarnContext(r.Context(), "send invoice payment", "payment_id", paymentID, "err", err)
+	}
+	h.respond(w, r, inv.ID, http.StatusAccepted)
+}
+
+func (h *Handler) listPayments(w http.ResponseWriter, r *http.Request) {
+	inv, ok := h.visible(w, r)
+	if !ok {
+		return
+	}
+	items := []payments.Attempt{}
+	if h.payments.Enabled() {
+		var err error
+		if items, err = h.payments.Attempts(r.Context(), inv.ID); err != nil {
+			h.log.ErrorContext(r.Context(), "list invoice payments", "err", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"payments": items})
+}
+
+func (h *Handler) reopen(w http.ResponseWriter, r *http.Request) {
+	inv, ok := h.visible(w, r)
+	if !ok {
+		return
+	}
+	if h.payments == nil {
+		payments.WriteUnavailable(w)
+		return
+	}
+	switch err := h.payments.Reopen(r.Context(), inv.ID); {
+	case errors.Is(err, payments.ErrNotReturned):
+		http.Error(w, err.Error(), http.StatusConflict)
+	case err != nil:
+		h.log.ErrorContext(r.Context(), "reopen invoice", "err", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+	default:
+		h.respond(w, r, inv.ID, http.StatusOK)
+	}
 }

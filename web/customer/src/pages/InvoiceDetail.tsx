@@ -2,8 +2,13 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { invoicesApi } from '../api/invoices';
 import { ErrorBox } from '../components/ErrorBox';
+import { HeldNotice } from '../components/HeldNotice';
+import { PaymentCard } from '../components/PaymentCard';
 import { StatusBadge } from '../components/StatusBadge';
 import { useState } from 'react';
+import { isProcessing, PROCESSING_REFRESH_MS } from '../util/payment';
+
+const HELD_REFRESH_MS = 10_000;
 
 export function InvoiceDetail() {
   const { id = '' } = useParams();
@@ -13,10 +18,17 @@ export function InvoiceDetail() {
     queryKey: ['customer-invoice', id],
     queryFn: () => invoicesApi.get(id),
     enabled: !!id,
+    // While held, the answer to the dispute releases it without any action here.
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      if (!data) return false;
+      return isProcessing(data) ? PROCESSING_REFRESH_MS : data.on_hold ? HELD_REFRESH_MS : false;
+    },
   });
 
   if (q.isLoading) return <p className="muted">Loading invoice...</p>;
-  if (q.error) return <ErrorBox error={q.error} />;
+  // A failed refresh keeps the invoice on screen.
+  if (q.error && !q.data) return <ErrorBox error={q.error} />;
   if (!q.data) return null;
 
   const invoice = q.data;
@@ -26,7 +38,7 @@ export function InvoiceDetail() {
       <div className="card">
         <div className="row" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
           <Link to="/invoices" className="muted">Back to invoices</Link>
-          <StatusBadge status={invoice.status} />
+          {invoice.on_hold ? <span className="badge pending">On hold</span> : <StatusBadge status={invoice.status} />}
         </div>
         <h2>Invoice {invoice.id.slice(0, 8)}</h2>
         <dl className="kv">
@@ -50,6 +62,9 @@ export function InvoiceDetail() {
           <dd><code>{invoice.id}</code></dd>
         </dl>
       </div>
+
+      {invoice.on_hold && <HeldNotice jobId={invoice.job_id} />}
+      <PaymentCard key={invoice.id} invoice={invoice} />
 
       <div className="card">
         <h2>Documents</h2>

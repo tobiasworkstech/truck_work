@@ -1,11 +1,20 @@
+import { listOf } from '../util/list';
+import { Payable, Payment } from '../util/payment';
 import { invoicesApi } from './client';
 
-export interface Invoice {
+export interface Invoice extends Payable {
+  // Waiting charge worked out from the time on site. Never applied by the server.
+  detention_minutes?: number | null;
+  detention_suggested_cents?: number | null;
   id: string;
   customer_id: string | null;
   job_id: string | null;
   amount: number;
   status: string;
+  // Held while the customer's dispute is open.
+  on_hold?: boolean;
+  // Staff only: a dispute is open, also where it could not hold the invoice.
+  disputed?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -27,9 +36,10 @@ export interface CreateInvoiceInput {
 // so the SPA must send `/api/invoices/invoices` for it to land on the
 // service's `GET /invoices` route (same convention as tickets/tracking).
 export const invoiceResource = {
-  list: (params: { customerId?: string; cursor?: string; limit?: number } = {}) => {
+  list: (params: { customerId?: string; status?: string; cursor?: string; limit?: number } = {}) => {
     const q = new URLSearchParams();
     if (params.customerId) q.set('customer_id', params.customerId);
+    if (params.status) q.set('status', params.status);
     if (params.cursor) q.set('cursor', params.cursor);
     if (params.limit) q.set('limit', String(params.limit));
     const qs = q.toString();
@@ -39,4 +49,7 @@ export const invoiceResource = {
   create: (data: CreateInvoiceInput) => invoicesApi.post<Invoice>('/invoices', data),
   setAmount: (id: string, amount: number) =>
     invoicesApi.put<Invoice>(`/invoices/${id}`, { amount }),
+  reopen: (id: string) => invoicesApi.post<Invoice>(`/invoices/${id}/reopen`),
+  attempts: async (id: string) =>
+    listOf<Payment>(await invoicesApi.get<unknown>(`/invoices/${id}/payments`), 'items', 'payments'),
 };

@@ -7,6 +7,13 @@ TicketStatus ticketStatusFromString(String? raw) => switch (raw) {
       _ => TicketStatus.unknown,
     };
 
+/// Longest reason for a reported problem.
+const maxDisputeLength = 500;
+
+/// Where the customer's review of a completed ticket stands. [unknown] covers
+/// a server that does not say, and then nothing is offered.
+enum ReviewStatus { none, confirmed, disputed, resolved, unknown }
+
 class Ticket {
   const Ticket({
     required this.id,
@@ -21,6 +28,10 @@ class Ticket {
     this.routeDurationSeconds,
     this.createdAt,
     this.completedAt,
+    this.reviewStatus = ReviewStatus.unknown,
+    this.disputeReason,
+    this.resolvedNote,
+    this.resolvedOutcome,
   });
 
   final String id;
@@ -35,6 +46,12 @@ class Ticket {
   final double? routeDurationSeconds;
   final DateTime? createdAt;
   final DateTime? completedAt;
+  final ReviewStatus reviewStatus;
+  final String? disputeReason;
+  final String? resolvedNote;
+
+  /// "upheld" (the customer is right), "adjusted" or "declined".
+  final String? resolvedOutcome;
 
   /// Miles, rounded to one decimal. Returns null when no route was estimated.
   double? get routeDistanceMiles =>
@@ -64,5 +81,9 @@ class Ticket {
         routeDurationSeconds: (json['route_duration_seconds'] as num?)?.toDouble(),
         createdAt: json['created_at'] != null ? DateTime.tryParse(json['created_at'] as String) : null,
         completedAt: json['completed_at'] != null ? DateTime.tryParse(json['completed_at'] as String) : null,
+        reviewStatus: ReviewStatus.values.asNameMap()[json['review_status']] ?? ReviewStatus.unknown,
+        disputeReason: json['dispute_reason'] as String?,
+        resolvedNote: json['resolved_note'] as String?,
+        resolvedOutcome: json['resolved_outcome'] as String?,
       );
 }

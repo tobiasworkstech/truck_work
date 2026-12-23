@@ -10,9 +10,11 @@ import (
 	"time"
 
 	"github.com/tobiasworkstech/truck_work/pkg/auth"
+	"github.com/tobiasworkstech/truck_work/pkg/events"
 	"github.com/tobiasworkstech/truck_work/pkg/httpx"
 	"github.com/tobiasworkstech/truck_work/pkg/log"
 	"github.com/tobiasworkstech/truck_work/pkg/metrics"
+	"github.com/tobiasworkstech/truck_work/pkg/natsx"
 	"github.com/tobiasworkstech/truck_work/pkg/pg"
 	"github.com/tobiasworkstech/truck_work/pkg/tracing"
 	"github.com/tobiasworkstech/truck_work/services/truck-svc/internal/config"
@@ -61,7 +63,22 @@ func main() {
 	}
 	logger.Info("migrations applied")
 
+	nc, js, err := natsx.Connect(cfg.NATSURL, "truck-svc")
+	if err != nil {
+		logger.Error("nats connect", "err", err)
+		os.Exit(1)
+	}
+	defer nc.Drain()
+	if err := events.EnsureStreams(ctx, js); err != nil {
+		logger.Warn("ensure streams", "err", err)
+	}
+
 	mreg := metrics.New("truck-svc")
+	pub := events.NewPublisher(js, pool, "truck-svc")
+	pub.OnPublish(mreg.ObservePublish)
+	drainer := events.NewDrainer(js, pool, "truck-svc", logger)
+	drainer.OnPublish(mreg.ObservePublish)
+	go drainer.Run(ctx)
 
 	if cfg.ConfigPath != "" {
 		logger.Info("config loaded", "path", cfg.ConfigPath)
@@ -84,7 +101,7 @@ func main() {
 	}
 
 	repo := truck.NewRepo(pool)
-	svc := truck.NewService(repo)
+	svc := truck.NewService(repo).WithPublisher(pub)
 	h := truck.NewHandler(svc, logger)
 
 	mux := http.NewServeMux()

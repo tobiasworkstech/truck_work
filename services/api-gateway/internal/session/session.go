@@ -30,20 +30,23 @@ const (
 	// when the request hits an upstream.
 	SessionCookie = "tw_session"
 
+	// RefreshCookie holds the refresh token, apart from SessionCookie so
+	// that neither outgrows the browser's per-cookie limit.
+	RefreshCookie = "tw_refresh"
+
+	// maxCookieValue is what browsers still store; longer values are
+	// silently dropped, with the name and attributes counted in.
+	maxCookieValue = 3900
+
 	// PKCECookie carries verifier + state across the authorize → callback
 	// round-trip. Short TTL — only valid while the user is on Keycloak.
 	PKCECookie = "tw_pkce"
 )
 
-// Session is the payload encrypted into SessionCookie.
-//
-// It deliberately stores ONLY the access token (promoted to a Bearer
-// header by SessionMiddleware) plus the display claims used by /oauth/me.
-// The ID and refresh tokens are intentionally NOT kept here: nothing
-// reads them, and three Keycloak JWTs sealed together overflow the
-// browser's ~4 KB per-cookie limit, which silently drops the cookie and
-// breaks login. Keeping a refresh token out of a browser cookie is also
-// the safer default.
+// Session is the payload encrypted into SessionCookie: the access token
+// (promoted to a Bearer header by the session middleware) and the display
+// claims used by /oauth/me. The refresh token is in its own cookie and the
+// ID token is not kept: together they overflow the ~4 KB per-cookie limit.
 type Session struct {
 	AccessToken string    `json:"a"`
 	Subject     string    `json:"s"`
@@ -51,6 +54,21 @@ type Session struct {
 	Email       string    `json:"e,omitempty"`
 	Roles       []string  `json:"ro,omitempty"`
 	ExpiresAt   time.Time `json:"x"`
+	// IssuedAt and SID are empty in cookies written before refresh existed.
+	IssuedAt time.Time `json:"i,omitempty"`
+	SID      string    `json:"sid,omitempty"` // Keycloak session id
+}
+
+// Expired reports whether the access token is past its lifetime.
+func (s Session) Expired(now time.Time) bool {
+	return !s.ExpiresAt.IsZero() && !now.Before(s.ExpiresAt)
+}
+
+// Refresh is the payload of RefreshCookie.
+type Refresh struct {
+	Token     string    `json:"r"`
+	SID       string    `json:"sid"`
+	ExpiresAt time.Time `json:"x"` // when Keycloak's idle or total limit ends it
 }
 
 // PKCE is the in-flight authorize-step state.
@@ -118,33 +136,57 @@ func (c *Codec) open(s string, v any) error {
 	return json.Unmarshal(plain, v)
 }
 
-// WriteSession sets the long-lived session cookie. MaxAge tracks the
-// access-token TTL so the browser drops the cookie when the token
-// would have expired anyway.
+// WriteSession sets the session cookie alone. MaxAge tracks the
+// access-token TTL, as there is nothing to renew it with.
 func (c *Codec) WriteSession(w http.ResponseWriter, s Session, secure bool) error {
-	enc, err := c.seal(s)
+	return c.write(w, SessionCookie, s, s.ExpiresAt, secure)
+}
+
+// WriteTokens sets the session and refresh cookies. Both live as long as the
+// refresh token, so an expired access token can still be renewed.
+func (c *Codec) WriteTokens(w http.ResponseWriter, s Session, r Refresh, secure bool) error {
+	until := r.ExpiresAt
+	if until.Before(s.ExpiresAt) {
+		until = s.ExpiresAt
+	}
+	if err := c.write(w, SessionCookie, s, until, secure); err != nil {
+		return err
+	}
+	return c.write(w, RefreshCookie, r, until, secure)
+}
+
+func (c *Codec) write(w http.ResponseWriter, name string, v any, until time.Time, secure bool) error {
+	enc, err := c.seal(v)
 	if err != nil {
 		return err
 	}
-	ttl := time.Until(s.ExpiresAt)
+	if len(enc) > maxCookieValue {
+		return fmt.Errorf("session: %s cookie is %d bytes, browsers would drop it", name, len(enc))
+	}
+	ttl := time.Until(until)
 	if ttl <= 0 {
 		ttl = time.Hour // safety net — Keycloak normally returns 5-30 min
 	}
+	setCookie(w, name, enc, int(ttl.Seconds()), secure)
+	return nil
+}
+
+func setCookie(w http.ResponseWriter, name, value string, maxAge int, secure bool) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     SessionCookie,
-		Value:    enc,
+		Name:     name,
+		Value:    value,
 		Path:     "/",
 		HttpOnly: true,
 		Secure:   secure,
 		SameSite: http.SameSiteLaxMode,
-		MaxAge:   int(ttl.Seconds()),
+		MaxAge:   maxAge,
 	})
-	return nil
 }
 
 // ReadSession returns nil, nil when the cookie is absent. Decryption
 // failures (rotated key, tampered cookie) return an error so the
-// caller can clear the cookie and force re-auth.
+// caller can clear the cookie and force re-auth. An expired access
+// token is returned as is: see Session.Expired.
 func (c *Codec) ReadSession(r *http.Request) (*Session, error) {
 	ck, err := r.Cookie(SessionCookie)
 	if err != nil {
@@ -154,23 +196,41 @@ func (c *Codec) ReadSession(r *http.Request) (*Session, error) {
 	if err := c.open(ck.Value, &s); err != nil {
 		return nil, err
 	}
-	if !s.ExpiresAt.IsZero() && time.Now().After(s.ExpiresAt) {
-		return nil, errors.New("session: expired")
-	}
 	return &s, nil
 }
 
-// ClearSession is invoked from /oauth/logout.
+// ReadRefresh returns the refresh token that belongs to s, or nil.
+func (c *Codec) ReadRefresh(r *http.Request, s Session) *Refresh {
+	ck, err := r.Cookie(RefreshCookie)
+	if err != nil {
+		return nil
+	}
+	var rt Refresh
+	if err := c.open(ck.Value, &rt); err != nil || rt.Token == "" || rt.SID != s.SID {
+		return nil
+	}
+	return &rt
+}
+
+// ClearSession removes both session cookies.
 func ClearSession(w http.ResponseWriter, secure bool) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     SessionCookie,
-		Value:    "",
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   secure,
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   -1,
-	})
+	setCookie(w, SessionCookie, "", -1, secure)
+	setCookie(w, RefreshCookie, "", -1, secure)
+}
+
+// StripCookies removes the gateway's cookies from a request before it is
+// forwarded: no upstream reads them, and one holds the refresh token.
+func StripCookies(r *http.Request) {
+	all := r.Cookies()
+	if len(all) == 0 {
+		return
+	}
+	r.Header.Del("Cookie")
+	for _, ck := range all {
+		if ck.Name != SessionCookie && ck.Name != RefreshCookie && ck.Name != PKCECookie {
+			r.AddCookie(ck)
+		}
+	}
 }
 
 // WritePKCE stores verifier + state for the duration of the

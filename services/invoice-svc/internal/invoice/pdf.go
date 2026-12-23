@@ -93,12 +93,12 @@ func GeneratePDF(ctx context.Context, enriched EnrichedInvoice, opts *PDFOptions
 	switch strings.ToLower(inv.Status) {
 	case "paid":
 		pdf.SetTextColor(20, 130, 60)
-	case "overdue":
+	case "overdue", "payment_returned":
 		pdf.SetTextColor(180, 30, 30)
 	default:
 		pdf.SetTextColor(170, 120, 30)
 	}
-	pdf.CellFormat(0, 6, strings.ToUpper(inv.Status), "", 1, "L", false, 0, "")
+	pdf.CellFormat(0, 6, strings.ToUpper(strings.ReplaceAll(inv.Status, "_", " ")), "", 1, "L", false, 0, "")
 	pdf.SetTextColor(30, 30, 30)
 
 	pdf.Ln(6)

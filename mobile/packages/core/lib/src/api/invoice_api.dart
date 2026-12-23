@@ -31,6 +31,22 @@ class InvoiceApi {
     return Invoice.fromJson(res.data!);
   }
 
+  /// Starts paying the invoice in full. The server answers with the invoice,
+  /// also when a payment is already under way. It starts nothing and answers
+  /// 409 `amount_changed` if the amount is no longer [expectedAmountCents].
+  Future<Invoice> pay(
+    String id, {
+    required int expectedAmountCents,
+    required String idempotencyKey,
+  }) async {
+    final res = await _dio.post<Map<String, dynamic>>(
+      '/invoices/$id/pay',
+      data: {'expected_amount_cents': expectedAmountCents},
+      options: Options(headers: {'Idempotency-Key': idempotencyKey}),
+    );
+    return Invoice.fromJson(res.data!);
+  }
+
   /// Absolute URL for the PDF — kept for compat. Note that opening this URL
   /// in a system browser drops the Authorization header, so use
   /// [downloadPdfToTempFile] instead when auth is on.
@@ -57,6 +73,6 @@ class InvoiceApi {
 
 final invoiceApiProvider = Provider<InvoiceApi>((ref) {
   final env = ref.watch(apiEnvProvider);
-  final tokens = ref.watch(tokenStoreProvider);
-  return InvoiceApi(buildClient(baseUrl: env.invoiceUrl, tokens: tokens));
+  final session = ref.watch(authControllerProvider.notifier);
+  return InvoiceApi(buildClient(baseUrl: env.invoiceUrl, session: session));
 });

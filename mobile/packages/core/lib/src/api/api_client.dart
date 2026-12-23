@@ -1,10 +1,12 @@
 import 'package:dio/dio.dart';
 
-import '../auth/token_store.dart';
+import '../auth/auth_session.dart';
+import 'auth_interceptor.dart';
 
 /// Build a [Dio] client pointed at [baseUrl] with the standard truck_work
-/// interceptors: bearer auth from [TokenStore] and a JSON content-type default.
-Dio buildClient({required String baseUrl, required TokenStore tokens}) {
+/// interceptors: bearer auth with token refresh from [AuthSession] and a JSON
+/// content-type default.
+Dio buildClient({required String baseUrl, required AuthSession session}) {
   final dio = Dio(
     BaseOptions(
       baseUrl: baseUrl,
@@ -15,17 +17,7 @@ Dio buildClient({required String baseUrl, required TokenStore tokens}) {
     ),
   );
 
-  dio.interceptors.add(
-    InterceptorsWrapper(
-      onRequest: (options, handler) async {
-        final token = await tokens.read();
-        if (token != null && token.isNotEmpty) {
-          options.headers['Authorization'] = 'Bearer $token';
-        }
-        handler.next(options);
-      },
-    ),
-  );
+  dio.interceptors.add(AuthInterceptor(dio, session));
 
   return dio;
 }

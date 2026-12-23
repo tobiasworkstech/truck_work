@@ -50,11 +50,55 @@ func (c *Consumer) Run(ctx context.Context) error {
 	}
 	c.log.Info("subscribed", "subject", events.SubjectJobAssigned, "durable", c.durable)
 
+	gone, err := c.js.CreateOrUpdateConsumer(ctx, events.StreamJobs, jetstream.ConsumerConfig{
+		Durable:       "ticket-svc-jobs-unassigned",
+		FilterSubject: events.SubjectJobUnassigned,
+		AckPolicy:     jetstream.AckExplicitPolicy,
+		DeliverPolicy: jetstream.DeliverAllPolicy,
+		MaxAckPending: 64,
+		AckWait:       30 * time.Second,
+	})
+	if err != nil {
+		cc.Stop()
+		return fmt.Errorf("consumer: %w", err)
+	}
+	cg, err := gone.Consume(func(msg jetstream.Msg) {
+		if err := c.applyUnassigned(ctx, msg.Data()); err != nil {
+			c.log.Error("handle jobs.unassigned", "err", err)
+			_ = msg.Nak()
+			return
+		}
+		_ = msg.Ack()
+	})
+	if err != nil {
+		cc.Stop()
+		return fmt.Errorf("consume: %w", err)
+	}
+
 	go func() {
 		<-ctx.Done()
 		cc.Stop()
+		cg.Stop()
 	}()
 	return nil
+}
+
+func (c *Consumer) applyUnassigned(ctx context.Context, data []byte) error {
+	var env events.Envelope
+	if err := json.Unmarshal(data, &env); err != nil {
+		return fmt.Errorf("envelope: %w", err)
+	}
+	ctx, span := events.StartConsumeSpan(ctx, env, "ticket-svc")
+	defer span.End()
+	var ev events.JobUnassigned
+	if err := json.Unmarshal(env.Data, &ev); err != nil {
+		return fmt.Errorf("payload: %w", err)
+	}
+	jobID, err := uuid.Parse(ev.JobID)
+	if err != nil {
+		return fmt.Errorf("job_id: %w", err)
+	}
+	return c.svc.Unassign(ctx, jobID, ev.Seq)
 }
 
 func (c *Consumer) handle(ctx context.Context, msg jetstream.Msg) error {
@@ -101,7 +145,7 @@ func (c *Consumer) handle(ctx context.Context, msg jetstream.Msg) error {
 			c.log.WarnContext(ctx, "route estimate failed", "job_id", jobID, "err", err)
 		}
 	}
-	t, created, err := c.svc.EnsureForAssignedJob(ctx, jobID, driverID, customerID, route)
+	t, created, err := c.svc.EnsureForAssignedJob(ctx, jobID, driverID, customerID, route, ev.Seq)
 	if err != nil {
 		return err
 	}

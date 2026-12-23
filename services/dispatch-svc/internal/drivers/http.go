@@ -23,9 +23,9 @@ func NewHandler(svc *Service, log *slog.Logger) *Handler {
 	return &Handler{svc: svc, log: log}
 }
 
-// Register wires every driver route as staff-only: the roster is
-// back-office PII plus identity provisioning, and no driver/customer-
-// facing client reads it. RBAC is enforced here — the gateway only
+// Register wires the driver routes. The roster is back-office PII plus
+// identity provisioning, so it is staff-only; a driver reaches only their own
+// record through /drivers/me. RBAC is enforced here — the gateway only
 // authenticates, it never checks roles.
 func (h *Handler) Register(mux *http.ServeMux, mw func(http.Handler) http.Handler) {
 	staff := func(fn http.HandlerFunc) http.Handler {
@@ -39,6 +39,17 @@ func (h *Handler) Register(mux *http.ServeMux, mw func(http.Handler) http.Handle
 	mux.Handle("POST /drivers/onboard", staff(h.handleOnboard))
 	mux.Handle("GET /drivers", staff(h.handleList))
 	mux.Handle("GET /drivers/{id}", staff(h.handleGet))
+	mux.Handle("PUT /drivers/{id}/duty", staff(h.handleStaffDuty))
+
+	own := func(fn http.HandlerFunc) http.Handler {
+		var handler http.Handler = roleGuard([]string{"driver"}, fn)
+		if mw != nil {
+			handler = mw(handler)
+		}
+		return handler
+	}
+	mux.Handle("GET /drivers/me", own(h.handleMe))
+	mux.Handle("PUT /drivers/me/duty", own(h.handleMyDuty))
 }
 
 func roleGuard(roles []string, fn http.HandlerFunc) http.HandlerFunc {
@@ -56,6 +67,91 @@ func roleGuard(roles []string, fn http.HandlerFunc) http.HandlerFunc {
 		}
 		http.Error(w, "forbidden", http.StatusForbidden)
 	}
+}
+
+type dutyInput struct {
+	OnDuty *bool `json:"on_duty"`
+	// DriverID is read only with auth off, where no token names the driver.
+	DriverID uuid.UUID `json:"driver_id"`
+}
+
+func decodeDuty(w http.ResponseWriter, r *http.Request) (dutyInput, bool) {
+	var in dutyInput
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.OnDuty == nil {
+		http.Error(w, "on_duty is required", http.StatusBadRequest)
+		return in, false
+	}
+	return in, true
+}
+
+// self is the driver making the request: the token's subject, or with auth
+// off the id the caller supplies.
+func self(w http.ResponseWriter, r *http.Request, fallback uuid.UUID) (uuid.UUID, bool) {
+	c, _ := auth.ClaimsFromContext(r.Context())
+	if c == nil {
+		if fallback == uuid.Nil {
+			http.Error(w, "driver_id required", http.StatusBadRequest)
+			return uuid.Nil, false
+		}
+		return fallback, true
+	}
+	id, err := uuid.Parse(c.Subject)
+	if err != nil {
+		http.Error(w, "driver claim invalid", http.StatusForbidden)
+		return uuid.Nil, false
+	}
+	return id, true
+}
+
+func (h *Handler) handleMe(w http.ResponseWriter, r *http.Request) {
+	fallback, _ := uuid.Parse(r.URL.Query().Get("driver_id"))
+	id, ok := self(w, r, fallback)
+	if !ok {
+		return
+	}
+	d, err := h.svc.Get(r.Context(), id)
+	h.writeDriver(w, r, d, err)
+}
+
+func (h *Handler) handleMyDuty(w http.ResponseWriter, r *http.Request) {
+	in, ok := decodeDuty(w, r)
+	if !ok {
+		return
+	}
+	id, ok := self(w, r, in.DriverID)
+	if !ok {
+		return
+	}
+	d, err := h.svc.SetDuty(r.Context(), id, *in.OnDuty)
+	h.writeDriver(w, r, d, err)
+}
+
+func (h *Handler) handleStaffDuty(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		http.Error(w, "invalid id", http.StatusBadRequest)
+		return
+	}
+	in, ok := decodeDuty(w, r)
+	if !ok {
+		return
+	}
+	d, err := h.svc.SetDuty(r.Context(), id, *in.OnDuty)
+	h.writeDriver(w, r, d, err)
+}
+
+func (h *Handler) writeDriver(w http.ResponseWriter, r *http.Request, d Driver, err error) {
+	if errors.Is(err, ErrNotFound) {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(r.Context(), "driver duty", "err", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(d)
 }
 
 // handleOnboard provisions a Keycloak login + the linked drivers row.

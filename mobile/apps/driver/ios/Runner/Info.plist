@@ -80,15 +80,13 @@
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>Truck Work Driver uses the camera to capture proof-of-delivery photos for tickets.</string>
+	<string>Truck Work Driver uses the camera to take proof-of-delivery photos for tickets, photos of problems you report and receipts for your expenses.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Truck Work Driver lets you attach existing photos to tickets as proof of delivery.</string>
+	<string>Truck Work Driver lets you attach existing photos to tickets as proof of delivery, to problem reports and to expenses as receipts.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Truck Work Driver may save photos you capture for tickets to your library.</string>
+	<string>Truck Work Driver may save photos you take for tickets, problem reports and expense receipts to your library.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Truck Work Driver streams your location to dispatch while you have an accepted job, so the office can see your truck on the live map.</string>
-	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>Truck Work Driver streams your location to dispatch while you have an accepted job, so the office can see your truck on the live map even when the app is backgrounded.</string>
+	<string>Truck Work Driver shares your location with dispatch while you are driving a job, also when the app is in the background or the phone is locked, so the office and the customer can follow the delivery. Sharing stops when the job ends.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>location</string>

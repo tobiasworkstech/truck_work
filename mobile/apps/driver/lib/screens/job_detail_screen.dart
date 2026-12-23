@@ -3,38 +3,52 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:truck_work_core/truck_work_core.dart';
 
+import '../util/load.dart';
+import '../widgets/offer_countdown.dart';
+import '../widgets/offer_decision.dart';
+import '../widgets/problems.dart';
+import '../widgets/queue_banner.dart';
+import 'expenses_screen.dart';
+import 'messages_screen.dart';
+
 /// Polls the job every 6s so admin-driven changes (assignment, cancellation,
-/// status flip) flow into the driver UI without manual refresh.
-final _jobProvider = StreamProvider.autoDispose.family<Job, String>((ref, id) async* {
+/// status flip) flow into the driver UI without manual refresh. Null once the
+/// job is no longer this driver's (403/404), e.g. reassigned or the offer
+/// lapsed, so the last copy does not stay on screen with its buttons.
+final _jobProvider =
+    StreamProvider.autoDispose.family<Job?, String>((ref, id) {
   final api = ref.watch(dispatchApiProvider);
-  Job? last;
-  while (true) {
-    try {
-      last = await api.getJob(id);
-      yield last;
-    } catch (e) {
-      if (last == null) rethrow;
-      yield last;
-    }
-    await Future<void>.delayed(const Duration(seconds: 6));
-  }
+  return pollStream<Job?>(
+    ref,
+    () async {
+      try {
+        return await api.getJob(id);
+      } catch (e) {
+        if (e is DioException &&
+            const [403, 404].contains(e.response?.statusCode)) {
+          return null;
+        }
+        rethrow;
+      }
+    },
+    every: const Duration(seconds: 6),
+    next: (job) => job == null ? null : const Duration(seconds: 6),
+  );
 });
 
 /// Watches the ticket for this job so photo uploads + completion flips
 /// surface to the driver automatically.
 final _ticketProvider =
-    StreamProvider.autoDispose.family<Ticket?, String>((ref, jobId) async* {
+    StreamProvider.autoDispose.family<Ticket?, String>((ref, jobId) {
   final api = ref.watch(ticketApiProvider);
   Ticket? last;
-  while (true) {
+  return pollStream<Ticket?>(ref, () async {
     try {
-      last = await api.findForJob(jobId);
-      yield last;
+      return last = await api.findForJob(jobId);
     } catch (_) {
-      yield last;
+      return last;
     }
-    await Future<void>.delayed(const Duration(seconds: 6));
-  }
+  }, every: const Duration(seconds: 6));
 });
 
 bool _isActiveStatus(JobStatus s) =>
@@ -65,27 +79,39 @@ class JobDetailScreen extends ConsumerStatefulWidget {
 class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
   String get jobId => widget.jobId;
 
-  void _syncTracker(JobStatus s) {
-    final tracker = ref.read(locationTrackerProvider.notifier);
-    if (_isActiveStatus(s)) {
-      tracker.startFor(jobId);
-    } else if (ref.read(locationTrackerProvider).jobId == jobId) {
-      tracker.stop();
-    }
-  }
+  bool _deciding = false;
 
   Future<void> _offerDecision({required bool accept}) async {
+    Rejection? rejection;
+    if (!accept) {
+      rejection = await askRejection(context);
+      if (rejection == null || !mounted) return;
+    }
+    setState(() => _deciding = true);
+    // Re-read the job only when the server answered: offline, the copy on
+    // screen is the best there is.
+    var answered = true;
     try {
       final api = ref.read(dispatchApiProvider);
       if (accept) {
+        // A job offered again starts its trip from the beginning.
+        await ref.read(tripQueueProvider.notifier).forgetJob(jobId);
+        ref.read(tripControllerProvider.notifier).reset(jobId);
         await api.acceptJob(jobId);
       } else {
-        await api.rejectJob(jobId);
+        await api.rejectJob(jobId,
+            reason: rejection?.reason, note: rejection?.note);
       }
-      ref.invalidate(_jobProvider(jobId));
     } catch (e) {
+      answered = e is DioException && e.response != null;
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(offerDecisionError(e, accept: accept))));
+      }
+    } finally {
+      if (mounted) {
+        if (answered) ref.invalidate(_jobProvider(jobId));
+        setState(() => _deciding = false);
       }
     }
   }
@@ -108,11 +134,11 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
       case JobStatus.assigned:
         return [
           FilledButton(
-            onPressed: () => _offerDecision(accept: true),
+            onPressed: _deciding ? null : () => _offerDecision(accept: true),
             child: const Text('Accept'),
           ),
           OutlinedButton(
-            onPressed: () => _offerDecision(accept: false),
+            onPressed: _deciding ? null : () => _offerDecision(accept: false),
             child: const Text('Reject'),
           ),
         ];
@@ -132,9 +158,12 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
             job.pickupLng != null &&
             job.dropoffLat != null &&
             job.dropoffLng != null;
-        final photoCount = ticket?.photoUrls.length ?? 0;
-        final hasPickupPhoto = photoCount >= 1;
-        final hasDropoffPhoto = photoCount >= 2;
+        final view = tripViewFor(job, ticket, ref.watch(tripQueueProvider));
+        // The simulator's writes are queued behind any photos, so a queued
+        // photo counts.
+        final hasPickupPhoto = view.photoCount >= 1;
+        final hasDropoffPhoto = view.photoCount >= 2;
+        final viewed = job.withStatus(view.status);
 
         // Ticket is reachable in every accepted+ state — it's the driver's
         // primary record of the run, not a side-effect of the simulator.
@@ -149,9 +178,9 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
           case SimPhase.completed:
           case SimPhase.failed:
             return _manualActions(
-              job: job,
+              job: job.withStatus(view.status),
               ticket: ticket,
-              photoCount: photoCount,
+              photoCount: view.photoCount,
               ticketBtn: ticketBtn,
               canSimulate: canSimulate,
             );
@@ -179,7 +208,7 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
                   icon: const Icon(Icons.directions),
                   onPressed: () => ref
                       .read(routeSimulatorProvider.notifier)
-                      .resumeAfterPickup(job),
+                      .resumeAfterPickup(viewed),
                   label: const Text('Continue to dropoff'),
                 ),
               ticketBtn,
@@ -196,7 +225,7 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
                 FilledButton.icon(
                   icon: const Icon(Icons.check_circle),
                   onPressed: () =>
-                      ref.read(routeSimulatorProvider.notifier).finalize(job),
+                      ref.read(routeSimulatorProvider.notifier).finalize(viewed),
                   label: const Text('Close ticket & complete job'),
                 ),
               ticketBtn,
@@ -225,7 +254,8 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
   }) {
     final tc = ref.read(tripControllerProvider.notifier);
     final stored = ref.watch(tripControllerProvider)[jobId];
-    final phase = stored ?? tc.derivePhase(job, ticket);
+    final phase =
+        stored ?? tc.derivePhase(job, ticket, photoCount: photoCount);
 
     Widget primary;
     switch (phase) {
@@ -271,7 +301,8 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
         } else {
           primary = FilledButton.icon(
             icon: const Icon(Icons.check_circle),
-            onPressed: () => _runMilestone(() => tc.completeJob(job)),
+            onPressed: () => _runMilestone(
+                () => tc.completeJob(job, ticketId: ticket?.id)),
             label: const Text('Complete job'),
           );
         }
@@ -300,26 +331,18 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
   static bool _hasPhoto(int photoCount, int threshold) => photoCount >= threshold;
 
   @override
-  void deactivate() {
-    final tracker = ref.read(locationTrackerProvider);
-    if (tracker.jobId == jobId) {
-      ref.read(locationTrackerProvider.notifier).stop();
-    }
-    super.deactivate();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final job = ref.watch(_jobProvider(jobId));
     final tracking = ref.watch(locationTrackerProvider);
     final sim = ref.watch(routeSimulatorProvider);
     final ticketAsync = ref.watch(_ticketProvider(jobId));
 
-    ref.listen<AsyncValue<Job>>(_jobProvider(jobId), (prev, next) {
-      final prevStatus = prev?.value?.status;
-      final nextStatus = next.value?.status;
-      if (nextStatus != null && prevStatus != nextStatus) {
-        _syncTracker(nextStatus);
+    ref.listen<AsyncValue<Job?>>(_jobProvider(jobId), (prev, next) {
+      // This screen often sees a change first; TripTracking decides.
+      if (next is AsyncData &&
+          (next.value == null ||
+              prev?.valueOrNull?.status != next.value?.status)) {
+        ref.read(tripTrackingProvider).refresh();
       }
     });
 
@@ -336,45 +359,83 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
 
     return Scaffold(
       appBar: AppBar(title: const Text('Job detail')),
-      body: job.when(
+      body: Column(children: [
+        const QueueBanner(),
+        Expanded(child: job.when(
+        // A refresh that fails for lack of signal keeps the last copy; the
+        // queue lets the driver carry on from it.
+        skipError: true,
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => Center(child: Text('Failed to load: $e')),
         // Content scrolls; the action buttons are pinned to a bottom bar so the
         // body never overflows when the stepper + banners + actions stack taller
         // than the viewport (the old fixed Column + Spacer overflowed on shorter
         // screens / the en-route-to-dropoff phase).
-        data: (j) => SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Align(alignment: Alignment.centerLeft, child: StatusBadge.job(j.status)),
-              const SizedBox(height: 16),
-              _JobInfoCard(job: j),
-              if (_isActiveStatus(j.status) || j.status == JobStatus.completed) ...[
+        data: (server) {
+          if (server == null) {
+            return const Center(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Text(
+                  jobGoneMessage,
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            );
+          }
+          final view = tripViewFor(
+              server, ticketAsync.valueOrNull, ref.watch(tripQueueProvider));
+          final j = server.withStatus(view.status);
+          return SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Align(alignment: Alignment.centerLeft, child: StatusBadge.job(j.status)),
+                if (j.status == JobStatus.offered &&
+                    j.offerExpiresAt != null) ...[
+                  const SizedBox(height: 10),
+                  OfferCountdown(expiresAt: j.offerExpiresAt),
+                ],
                 const SizedBox(height: 16),
-                Consumer(builder: (context, ref, _) {
-                  final ticket = ticketAsync.valueOrNull;
-                  final stored = ref.watch(tripControllerProvider)[jobId];
-                  final phase = stored ??
-                      ref.read(tripControllerProvider.notifier).derivePhase(j, ticket);
-                  return _TripStepper(phase: phase, photoCount: ticket?.photoUrls.length ?? 0);
-                }),
-              ],
-              if (_isActiveStatus(j.status)) ...[
-                const SizedBox(height: 16),
-                _TrackingBanner(state: tracking),
-              ],
-              if (sim.jobId == jobId && sim.phase != SimPhase.idle) ...[
+                _JobInfoCard(job: j),
                 const SizedBox(height: 12),
-                _SimulatorBanner(sim: sim, job: j, ticket: ticketAsync.valueOrNull),
+                _JobLinks(job: j),
+                if (_isActiveStatus(j.status) || j.status == JobStatus.completed) ...[
+                  const SizedBox(height: 16),
+                  Consumer(builder: (context, ref, _) {
+                    final ticket = ticketAsync.valueOrNull;
+                    final stored = ref.watch(tripControllerProvider)[jobId];
+                    final phase = stored ??
+                        ref.read(tripControllerProvider.notifier).derivePhase(
+                            j, ticket, photoCount: view.photoCount);
+                    return _TripStepper(phase: phase, photoCount: view.photoCount);
+                  }),
+                ],
+                if (_isActiveStatus(j.status)) ...[
+                  const SizedBox(height: 16),
+                  _TrackingBanner(state: tracking, jobId: jobId, status: j.status),
+                ],
+                if (sim.jobId == jobId && sim.phase != SimPhase.idle) ...[
+                  const SizedBox(height: 12),
+                  _SimulatorBanner(
+                      sim: sim, job: j, photoCount: view.photoCount),
+                ],
+                if (_isActiveStatus(j.status) || j.status == JobStatus.completed)
+                  ProblemsSection(
+                    jobId: jobId,
+                    canReport: _isActiveStatus(j.status),
+                  ),
               ],
-            ],
-          ),
-        ),
-      ),
+            ),
+          );
+        },
+        )),
+      ]),
       bottomNavigationBar: job.maybeWhen(
+        skipError: true,
         data: (j) {
+          if (j == null) return null;
           final actions = _actions(j, ticketAsync.valueOrNull);
           if (actions.isEmpty) return null;
           return SafeArea(
@@ -388,14 +449,54 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
   }
 }
 
+/// Messages for this job, and expenses once it is the driver's to run.
+class _JobLinks extends StatelessWidget {
+  const _JobLinks({required this.job});
+  final Job job;
+
+  @override
+  Widget build(BuildContext context) {
+    void open(Widget screen) => Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => screen));
+    final unread = job.unreadMessages;
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        OutlinedButton.icon(
+          icon: Badge(
+            isLabelVisible: unread > 0,
+            label: Text('$unread'),
+            child: const Icon(Icons.chat_bubble_outline),
+          ),
+          label: Text(unread > 0 ? unreadLabel(unread) : 'Messages'),
+          onPressed: () => open(MessagesScreen(jobId: job.id)),
+        ),
+        if (_isActiveStatus(job.status) || job.status == JobStatus.completed)
+          OutlinedButton.icon(
+            icon: const Icon(Icons.receipt_outlined),
+            label: const Text('Expenses'),
+            onPressed: () => open(ExpensesScreen(jobId: job.id)),
+          ),
+      ],
+    );
+  }
+}
+
 class _TrackingBanner extends StatelessWidget {
-  const _TrackingBanner({required this.state});
+  const _TrackingBanner({
+    required this.state,
+    required this.jobId,
+    required this.status,
+  });
   final TrackingState state;
+  final String jobId;
+  final JobStatus status;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final (icon, label, color) = switch (state.status) {
+    var (icon, label, color) = switch (state.status) {
       TrackingStatus.streaming => (
           Icons.gps_fixed,
           state.lastPingAt == null
@@ -429,6 +530,15 @@ class _TrackingBanner extends StatelessWidget {
           theme.colorScheme.onSurfaceVariant,
         ),
     };
+    if (status == JobStatus.accepted && state.jobId != jobId) {
+      icon = Icons.gps_off;
+      label = 'Location is shared once you start driving';
+      color = theme.colorScheme.onSurfaceVariant;
+    } else if (state.status == TrackingStatus.streaming && state.jobId != jobId) {
+      icon = Icons.gps_off;
+      label = 'Location is being shared for your other trip';
+      color = theme.colorScheme.onSurfaceVariant;
+    }
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -557,6 +667,18 @@ class _JobInfoCard extends StatelessWidget {
           row(Icons.flag_outlined, 'DROPOFF', [
             addrBlock(job.dropoffAddress, job.dropoffLat, job.dropoffLng),
           ]),
+          if (orderLabel(job) != null)
+            row(Icons.format_list_numbered, 'ORDER', [
+              Text(orderLabel(job)!, style: bodyStyle),
+            ])
+          else if (job.loadNumber != null)
+            row(Icons.format_list_numbered, 'LOAD', [
+              Text('${job.loadNumber}', style: bodyStyle),
+            ]),
+          if (job.material != null && job.material!.isNotEmpty)
+            row(Icons.category_outlined, 'MATERIAL', [
+              Text(job.material!, style: bodyStyle),
+            ]),
           if (job.scheduledAt != null)
             row(Icons.schedule, 'SCHEDULED', [
               Text(_fmtDateTime(job.scheduledAt!), style: bodyStyle),
@@ -580,13 +702,13 @@ class _JobInfoCard extends StatelessWidget {
 }
 
 class _SimulatorBanner extends StatelessWidget {
-  const _SimulatorBanner({required this.sim, required this.job, this.ticket});
+  const _SimulatorBanner(
+      {required this.sim, required this.job, required this.photoCount});
   final SimState sim;
   final Job job;
-  final Ticket? ticket;
+  final int photoCount;
 
   String _hint() {
-    final photoCount = ticket?.photoUrls.length ?? 0;
     switch (sim.phase) {
       case SimPhase.waitingForPickupPhoto:
         return photoCount >= 1
