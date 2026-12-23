@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Truck Work: open source trucking dispatch software</title>
-<meta name="description" content="Self-hosted, open source dispatch software for small hauling fleets: assign jobs, record haul tickets and delivery photos, and draft invoices and driver pay.">
+<meta name="description" content="Self-hosted, open source dispatch software for small hauling fleets: bookings, dispatch board, haul tickets, arrival times, expenses and invoices.">
 <link rel="canonical" href="https://tobiasworkstech.github.io/truck_work/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Truck Work">
 <meta property="og:title" content="Truck Work: open source trucking dispatch software">
-<meta property="og:description" content="Self-hosted, open source dispatch software for small hauling fleets: assign jobs, record haul tickets and delivery photos, and draft invoices and driver pay.">
+<meta property="og:description" content="Self-hosted, open source dispatch software for small hauling fleets: bookings, dispatch board, haul tickets, arrival times, expenses and invoices.">
 <meta property="og:url" content="https://tobiasworkstech.github.io/truck_work/">
 <meta property="og:image" content="https://tobiasworkstech.github.io/truck_work/img/social-preview.jpg">
 <meta property="og:image:width" content="1280">
@@ -17,7 +17,7 @@
 <meta property="og:image:alt" content="Truck Work: open-source dispatch, ticketing and invoicing for trucking operations, next to a map with three demo trucks">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Truck Work: open source trucking dispatch software">
-<meta name="twitter:description" content="Self-hosted, open source dispatch software for small hauling fleets: assign jobs, record haul tickets and delivery photos, and draft invoices and driver pay.">
+<meta name="twitter:description" content="Self-hosted, open source dispatch software for small hauling fleets: bookings, dispatch board, haul tickets, arrival times, expenses and invoices.">
 <meta name="twitter:image" content="https://tobiasworkstech.github.io/truck_work/img/social-preview.jpg">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon-48.png" type="image/png" sizes="48x48">
@@ -28,11 +28,12 @@
   "@context": "https://schema.org",
   "@type": "SoftwareSourceCode",
   "name": "Truck Work",
-  "description": "Self-hosted, open source dispatch software for small hauling fleets: assign jobs, record haul tickets and delivery photos, and draft invoices and driver pay.",
+  "description": "Self-hosted, open source dispatch software for small hauling fleets: bookings, dispatch board, haul tickets, arrival times, expenses and invoices.",
   "url": "https://tobiasworkstech.github.io/truck_work/",
   "codeRepository": "https://github.com/tobiasworkstech/truck_work",
   "license": "https://www.apache.org/licenses/LICENSE-2.0",
-  "version": "0.1.0",
+  "version": "0.2.0",
+  "dateModified": "2026-12-23",
   "programmingLanguage": [
     "Go",
     "TypeScript",
@@ -55,6 +56,7 @@
       <ul>
         <li><a href="#features">Features</a></li>
         <li><a href="tickets.html">Haul tickets</a></li>
+        <li><a href="simulator.html">Simulator</a></li>
         <li><a href="#quick-start">Quick start</a></li>
         <li><a href="https://github.com/tobiasworkstech/truck_work">GitHub</a></li>
       </ul>
@@ -65,62 +67,74 @@
 <div class="wrap">
   <div class="prose">
     <h1>Open source dispatch software for trucking</h1>
-    <p class="lead">Truck Work is a self-hosted system for dispatch, haul tickets, live tracking and invoicing. It is written for small hauling fleets that want to run their own software, and for developers who want to build on it.</p>
+    <p class="lead">Truck Work is a self-hosted system for booking, dispatch, haul tickets, live tracking and invoicing. It is written for small hauling fleets that want to run their own software, and for developers who want to build on it.</p>
     <ul class="actions">
       <li><a class="button primary" href="https://github.com/tobiasworkstech/truck_work">View on GitHub</a></li>
       <li><a class="button" href="#quick-start">Run it locally</a></li>
     </ul>
-    <p class="note"><strong>Early project, version 0.1.0.</strong> It has only been run locally, on simulators and emulators, and is not hardened for production. <a href="#status">Read the current limits</a>.</p>
+    <p class="note"><strong>Early project, version 0.2.0.</strong> It has only been run locally, on simulators and emulators, and is not ready for production. All payments are simulated. <a href="#status">Read the current limits</a>.</p>
   </div>
 <figure>
-  <img src="img/admin-jobs-720.webp" srcset="img/admin-jobs-720.webp 720w, img/admin-jobs-1440.webp 1440w" sizes="(min-width: 64rem) 62rem, calc(100vw - 2rem)" width="1440" height="900" decoding="async" alt="Admin jobs board with eight demo jobs, showing status, route, customer, driver, invoice status and payout status">
-  <figcaption>The dispatcher&#39;s jobs board, with fictional demo data.</figcaption>
+  <img src="img/dispatch-board-720.webp" srcset="img/dispatch-board-720.webp 720w, img/dispatch-board-1360.webp 1360w" sizes="(min-width: 64rem) 62rem, calc(100vw - 2rem)" width="1360" height="1000" fetchpriority="high" decoding="async" alt="Dispatch board in the admin web app: three drivers with their duty state, and columns for unassigned, offered, active and late jobs">
+  <figcaption>The dispatch board, with fictional demo data.</figcaption>
 </figure>
 
   <section aria-labelledby="flow">
-    <h2 id="flow">From dispatch to invoice and payout</h2>
+    <h2 id="flow">From booking to invoice and payout</h2>
     <ol class="steps prose">
-      <li><strong>Dispatch.</strong> A dispatcher creates a job with pickup and dropoff points, picked on a map or pasted from a maps link, and offers it to a driver.</li>
-      <li><strong>Accept.</strong> The driver accepts or rejects the offer in the driver app. Accepting creates the job&#39;s ticket, with an estimated route distance and duration.</li>
-      <li><strong>Haul.</strong> The driver steps through the trip: drive to pickup, take a photo, drive to dropoff, take a photo. While the app is in the foreground it shares the truck&#39;s position.</li>
-      <li><strong>Close the ticket.</strong> The ticket needs at least two photos before it can be closed. Drivers can add notes. <a href="tickets.html">How haul tickets and proof of delivery work</a>.</li>
-      <li><strong>Invoice and payout.</strong> A completed job creates a draft invoice and a draft driver payout, both at $0. An admin types the amounts; there is no automatic pricing.</li>
-      <li><strong>Settle.</strong> The customer sees the invoice once it has an amount and can download the PDF. The admin marks the payout paid. Truck Work records that status and does not move money.</li>
+      <li><strong>Book.</strong> A customer asks for a haul, and staff approve it into a job or decline it with a reason. Staff can also create a job, or an order of several loads that can repeat on a schedule.</li>
+      <li><strong>Dispatch.</strong> The dispatcher offers the job to a driver from the board or the job page, with suggested drivers and a warning if one is off duty or busy. An offer nobody answers expires, after 15 minutes by default, and returns to the dispatcher.</li>
+      <li><strong>Accept.</strong> The driver accepts, or rejects with a reason. Accepting creates the job&#39;s ticket, with an estimated route distance and duration.</li>
+      <li><strong>Haul.</strong> The driver steps through the trip and takes photos at pickup and dropoff. The truck&#39;s position is shared while the trip is under way, and the customer sees an estimated arrival time. Problems can be reported, and staff can move the job to another driver.</li>
+      <li><strong>Check the ticket.</strong> The ticket needs at least two photos before it can be closed. The customer confirms it or disputes it; a dispute puts the invoice on hold until staff answer. <a href="tickets.html">How haul tickets and proof of delivery work</a>.</li>
+      <li><strong>Invoice and payout.</strong> A completed job creates a draft invoice and a draft driver payout. A person sets the amounts; there is no automatic pricing. Approved trip expenses are added to the payout.</li>
+      <li><strong>Settle.</strong> Staff mark the payout paid, or both sides pay through a <a href="simulator.html#bank">simulated bank</a> to try the flow. Truck Work moves no real money.</li>
     </ol>
   </section>
 
   <section aria-labelledby="features">
-    <h2 id="features">Features in version 0.1.0</h2>
+    <h2 id="features">Features in version 0.2.0</h2>
     <div class="grid">
       <div class="card">
         <h3>Dispatchers and admins (web)</h3>
         <ul>
-          <li>Jobs board with job, invoice and payout status</li>
-          <li>Live driver map and distance measuring</li>
-          <li>Ticket review with photos and notes</li>
-          <li>Truck registry with status</li>
-          <li>Invoice amounts, PDF and CSV export</li>
-          <li>Driver payouts, marked paid by hand</li>
+          <li>Booking request inbox and dispatch board</li>
+          <li>Jobs, multi-load orders and repeating schedules</li>
+          <li>Job timeline with who changed what and why</li>
+          <li>Live driver map, arrival times and suggested drivers</li>
+          <li>Problem reports and reassigning a job under way</li>
+          <li>Messages with the driver about a job</li>
+          <li>Trucks, vehicle checks and unsafe defects</li>
+          <li>Ticket review and disputes</li>
+          <li>Invoices (PDF, CSV), payouts, expenses and settlement statements</li>
+          <li>Suggested charges for waiting time on site</li>
           <li>Driver and customer onboarding (with sign-in on)</li>
         </ul>
       </div>
       <div class="card">
         <h3>Drivers (Flutter, iOS and Android)</h3>
         <ul>
-          <li>Accept or reject offered jobs</li>
-          <li>Step-by-step trip progress</li>
-          <li>Pickup and dropoff photos, ticket notes</li>
-          <li>Own payouts</li>
-          <li>Location sharing in the foreground</li>
+          <li>On and off duty; offers with a countdown</li>
+          <li>Reject with a reason</li>
+          <li>Step-by-step trip, photos and ticket notes</li>
+          <li>Location sharing during a trip, also in the background</li>
+          <li>Trip actions saved offline and sent later</li>
+          <li>Vehicle check before and after a trip</li>
+          <li>Problem reports and messages to dispatch</li>
+          <li>Expenses with a receipt photo</li>
+          <li>Payout totals and settlement statement</li>
         </ul>
       </div>
       <div class="card">
         <h3>Customers (web and Flutter)</h3>
         <ul>
-          <li>Own jobs and invoices</li>
-          <li>Invoice PDF download</li>
+          <li>Ask for a haul, follow it or withdraw it</li>
+          <li>Order progress, load by load</li>
+          <li>Job timeline and estimated arrival</li>
+          <li>Confirm or dispute a completed ticket</li>
+          <li>Invoices and invoice PDF download</li>
+          <li>Simulated invoice payment (off by default)</li>
           <li>In the app: truck on a map and ticket photos</li>
-          <li>No online payment</li>
         </ul>
       </div>
       <div class="card">
@@ -128,8 +142,9 @@
         <ul>
           <li>Keycloak sign-in and roles, checked in every service</li>
           <li>One Docker Compose file for local development</li>
-          <li>Metrics, logs, traces and Grafana dashboards</li>
-          <li>Email to a local test inbox; SMS through Twilio when configured</li>
+          <li>Metrics, logs, traces and Grafana dashboards, with business metrics and alert rules</li>
+          <li>Email to a local test inbox; SMS is logged unless Twilio is configured</li>
+          <li>A <a href="simulator.html">simulated company</a> that works through the API and audits the result</li>
         </ul>
       </div>
     </div>
@@ -137,27 +152,56 @@
 
   <section aria-labelledby="screens">
     <h2 id="screens">Screenshots</h2>
-    <p class="prose">All names, companies and jobs shown are fictional demo data from a local development stack.</p>
+    <p class="prose">All names, companies, jobs and amounts shown are made-up demo data from local development stacks.</p>
+    <h3>Dispatch office</h3>
 <figure>
-  <img src="img/live-map-720.webp" srcset="img/live-map-720.webp 720w, img/live-map-1440.webp 1440w" sizes="(min-width: 64rem) 62rem, calc(100vw - 2rem)" width="1440" height="900" loading="lazy" decoding="async" alt="Admin dashboard with a live map of the central United States showing three demo drivers between their pickup and dropoff pins">
+  <img src="img/live-map-720.webp" srcset="img/live-map-720.webp 720w, img/live-map-1196.webp 1196w" sizes="(min-width: 64rem) 62rem, calc(100vw - 2rem)" width="1196" height="826" loading="lazy" decoding="async" alt="Admin dashboard with a live map of the central United States showing three demo drivers between their pickup and dropoff pins">
   <figcaption>Admin web: live driver locations.</figcaption>
 </figure>
 <figure>
-  <img src="img/customer-web-720.webp" srcset="img/customer-web-720.webp 720w, img/customer-web-1440.webp 1440w" sizes="(min-width: 64rem) 62rem, calc(100vw - 2rem)" width="1440" height="900" loading="lazy" decoding="async" alt="Customer web portal listing the demo customer&#39;s jobs with a status label on each">
-  <figcaption>Customer web portal: the job list.</figcaption>
+  <img src="img/problems-720.webp" srcset="img/problems-720.webp 720w, img/problems-1360.webp 1360w" sizes="(min-width: 64rem) 62rem, calc(100vw - 2rem)" width="1360" height="730" loading="lazy" decoding="async" alt="Open problems page with a reported delay and a breakdown, each with a note and a button to resolve it; the breakdown has a placeholder test photo">
+  <figcaption>Admin web: problems reported from the road. The photo is a test pattern.</figcaption>
+</figure>
+<figure>
+  <img src="img/job-messages-720.webp" srcset="img/job-messages-720.webp 720w, img/job-messages-1110.webp 1110w" sizes="(min-width: 64rem) 62rem, calc(100vw - 2rem)" width="1110" height="560" loading="lazy" decoding="async" alt="Job page with a message from the driver that the gate is locked, the reply from dispatch, and the job timeline below">
+  <figcaption>Admin web: messages and timeline on a job.</figcaption>
+</figure>
+<figure>
+  <img src="img/settlement-720.webp" srcset="img/settlement-720.webp 720w, img/settlement-1125.webp 1125w" sizes="(min-width: 64rem) 62rem, calc(100vw - 2rem)" width="1125" height="720" loading="lazy" decoding="async" alt="Settlement statement for a demo driver with two paid payouts, an expense, a recorded adjustment and the statement total">
+  <figcaption>Admin web: a driver&#39;s settlement statement.</figcaption>
+</figure>
+    <h3>Drivers</h3>
+<div class="phones">
+<figure>
+  <img src="img/driver-offers.webp" width="540" height="1174" loading="lazy" decoding="async" alt="Driver app on an iPhone simulator with the on duty switch on and two offered loads, each with a countdown until the offer expires">
+  <figcaption>Offers with a countdown (iOS).</figcaption>
+</figure>
+<figure>
+  <img src="img/driver-trip.webp" width="540" height="1174" loading="lazy" decoding="async" alt="Driver app job screen with buttons for messages and expenses, the trip steps and a line saying location is streaming">
+  <figcaption>A trip under way (iOS).</figcaption>
+</figure>
+<figure>
+  <img src="img/driver-check.webp" width="540" height="1174" loading="lazy" decoding="async" alt="Driver app vehicle check with OK and Failed buttons for each item and a switch for a truck that is unsafe to drive">
+  <figcaption>Vehicle check (iOS).</figcaption>
+</figure>
+<figure>
+  <img src="img/driver-pay.webp" width="540" height="1174" loading="lazy" decoding="async" alt="Driver app pay screen with pending and paid totals and two payouts, one including an expense">
+  <figcaption>Payout totals (iOS).</figcaption>
+</figure>
+</div>
+    <h3>Customers</h3>
+<figure>
+  <img src="img/order-progress-720.webp" srcset="img/order-progress-720.webp 720w, img/order-progress-1360.webp 1360w" sizes="(min-width: 64rem) 62rem, calc(100vw - 2rem)" width="1360" height="590" loading="lazy" decoding="async" alt="Customer web page for an order showing one of three loads delivered and the state of each load">
+  <figcaption>Customer web: progress of an order.</figcaption>
 </figure>
 <div class="phones">
 <figure>
-  <img src="img/driver-jobs.webp" width="540" height="1174" loading="lazy" decoding="async" alt="Driver app on an iPhone simulator listing an offered job, a job on the way to dropoff and a completed job">
-  <figcaption>Driver app (iOS): job list.</figcaption>
+  <img src="img/customer-arriving.webp" width="540" height="960" loading="lazy" decoding="async" alt="Customer app job screen with the driver on the way to pickup, an estimated arrival time and the truck on a street map">
+  <figcaption>Estimated arrival (iOS).</figcaption>
 </figure>
 <figure>
-  <img src="img/driver-job.webp" width="540" height="1200" loading="lazy" decoding="async" alt="Driver app on an Android emulator showing a job at pickup with trip steps and a button to capture the pickup photo">
-  <figcaption>Driver app (Android): job detail.</figcaption>
-</figure>
-<figure>
-  <img src="img/customer-app.webp" width="540" height="1200" loading="lazy" decoding="async" alt="Customer app on an Android emulator showing the truck on a map and the trip ticket with distance and duration">
-  <figcaption>Customer app (Android): position and ticket.</figcaption>
+  <img src="img/customer-resolved.webp" width="540" height="1200" loading="lazy" decoding="async" alt="Customer app completed job showing a reported problem and the answer from staff that nothing was changed">
+  <figcaption>A dispute, answered (Android).</figcaption>
 </figure>
 </div>
   </section>
@@ -184,19 +228,25 @@ make up
 docker compose ps</code></pre>
     <p class="prose">The first run builds images and installs web packages, so it takes a while. Then open the admin web at <code>http://localhost:5173</code> and the customer web at <code>http://localhost:5175</code>. <code>make down</code> stops the containers and keeps the data.</p>
     <p class="note prose">This default stack runs <strong>without sign-in</strong> and is meant for your own machine only. Read <a href="https://github.com/tobiasworkstech/truck_work/blob/main/SECURITY.md">SECURITY.md</a> before exposing anything.</p>
+    <p class="note prose"><strong>Still on 0.1.0?</strong> Its gateway also forwards an internal contact lookup that is protected only by <code>INTERNAL_API_TOKEN</code>, whose default value is public. If others can reach your 0.1.0 installation, change that value or upgrade. See the <a href="https://github.com/tobiasworkstech/truck_work/releases/tag/v0.2.0">0.2.0 release notes</a> for the upgrade steps.</p>
     <p class="prose">The <a href="https://github.com/tobiasworkstech/truck_work#running-the-apps">README</a> covers sign-in, demo data and the mobile apps.</p>
   </section>
 
   <section aria-labelledby="status">
     <h2 id="status">Status and limits</h2>
     <ul class="prose">
-      <li>Run only locally so far. No production deployment setup, and the mobile apps are not in any app store.</li>
-      <li>Invoice and payout amounts are entered by hand.</li>
-      <li>Push notifications do not reach devices.</li>
-      <li>The driver app sends location only in the foreground and does not queue it when offline.</li>
-      <li>Sessions do not refresh, so users are signed out when the access token expires.</li>
+      <li>Run only locally so far. It is not ready for production: there is no production deployment setup, and the mobile apps are not in any app store.</li>
+      <li>Not tried on physical phones. The apps were run on an iOS simulator and an Android emulator, and not every feature on both.</li>
+      <li>Payments are simulated. No real payment provider is connected and no real money can be paid in or out.</li>
+      <li>No text message has been sent through a real provider, and push notifications do not reach devices.</li>
+      <li>Background location is only partly proven: a locked screen and physical phones are untested, and positions that fail to send are lost.</li>
+      <li>Offline use covers saving actions and sending them later. A screen opened for the first time without signal cannot load.</li>
+      <li>Invoice and payout amounts are entered by hand. Waiting charges are only suggestions.</li>
+      <li>The vehicle check is a simple checklist, not a legal compliance record.</li>
+      <li>Alert rules exist, but nothing delivers alerts to a person.</li>
       <li>Geofence zones have no drawing screen.</li>
-      <li>Maps and route estimates use public map and routing services by default; choose providers and check their usage terms before real use.</li>
+      <li>Privacy: location history is kept forever and uploaded photos keep their metadata. Job messages are deleted after 90 days by default.</li>
+      <li>Maps and route estimates use public map and routing services by default; choose providers and check their usage terms before real use. Arrival times use a straight-line estimate unless you configure a routing server.</li>
     </ul>
     <p class="prose">Planned work and known bugs are listed in <a href="https://github.com/tobiasworkstech/truck_work/blob/main/FR.md">FR.md</a>. Items there are not available until a release includes them.</p>
   </section>
