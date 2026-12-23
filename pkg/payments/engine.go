@@ -258,7 +258,7 @@ func (e *Engine) Apply(ctx context.Context, eventID string, t Transfer) error {
 		// Record first, then payment: the order Start takes them in.
 		if _, err := e.subject.Lock(ctx, tx, subjectID); err != nil {
 			e.log.WarnContext(ctx, "payment for an unknown record", "kind", kind, "payment_id", paymentID, "err", err)
-			return e.ignoreMissing(ctx, subjectID, err)
+			return e.ignoreMissing(ctx, tx, subjectID, err)
 		}
 		p, err := e.lockPayment(ctx, tx, paymentID, subjectID)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -307,8 +307,10 @@ func (e *Engine) Apply(ctx context.Context, eventID string, t Transfer) error {
 
 // ignoreMissing keeps a database failure an error and drops a record that does
 // not exist, which no retry would bring back.
-func (e *Engine) ignoreMissing(ctx context.Context, subjectID uuid.UUID, lockErr error) error {
-	found, err := e.hasPayment(ctx, subjectID)
+// It asks on Apply's transaction; if a database failure has aborted that, the
+// question fails too and lockErr stands.
+func (e *Engine) ignoreMissing(ctx context.Context, tx pgx.Tx, subjectID uuid.UUID, lockErr error) error {
+	found, err := e.hasPayment(ctx, tx, subjectID)
 	if err != nil || found {
 		return lockErr
 	}

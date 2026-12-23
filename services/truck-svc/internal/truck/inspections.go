@@ -149,8 +149,12 @@ func (r *Repo) Mine(ctx context.Context, driverID uuid.UUID) ([]Item, error) {
 	return items, rows.Err()
 }
 
-func (r *Repo) inspectionByKey(ctx context.Context, sub Submission) (Inspection, bool, error) {
-	i, err := scanInspection(r.pool.QueryRow(ctx, `SELECT `+inspectionCols+` FROM truck_inspections
+// inspectionByKey reads an earlier submission. db is the pool, or the
+// transaction of a caller that has one open.
+func inspectionByKey(ctx context.Context, db interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, sub Submission) (Inspection, bool, error) {
+	i, err := scanInspection(db.QueryRow(ctx, `SELECT `+inspectionCols+` FROM truck_inspections
 		WHERE truck_id = $1 AND submitted_by = $2 AND idempotency_key = $3`, sub.TruckID, sub.By, sub.Key))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Inspection{}, false, nil
@@ -214,7 +218,7 @@ func (s *Service) Inspections(ctx context.Context, truckID uuid.UUID, by *string
 // an earlier submission.
 func (s *Service) Inspect(ctx context.Context, sub Submission, in InspectionInput) (Inspection, bool, error) {
 	if sub.Key != uuid.Nil {
-		if old, ok, err := s.repo.inspectionByKey(ctx, sub); err != nil || ok {
+		if old, ok, err := inspectionByKey(ctx, s.repo.pool, sub); err != nil || ok {
 			return old, false, err
 		}
 	}
@@ -258,7 +262,7 @@ func (s *Service) Inspect(ctx context.Context, sub Submission, in InspectionInpu
 		uuid.New(), sub.TruckID, sub.DriverID, in.Kind, items, len(codes), in.Unsafe, in.Note, sub.By, key))
 	if errors.Is(err, pgx.ErrNoRows) {
 		// The truck lock made the other send commit first.
-		old, _, err := s.repo.inspectionByKey(ctx, sub)
+		old, _, err := inspectionByKey(ctx, tx, sub)
 		return old, false, err
 	}
 	if err != nil {

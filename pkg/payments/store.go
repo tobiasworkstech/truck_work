@@ -98,9 +98,9 @@ func (e *Engine) lockPayment(ctx context.Context, tx pgx.Tx, id, subjectID uuid.
 	return p, err
 }
 
-func (e *Engine) hasPayment(ctx context.Context, subjectID uuid.UUID) (bool, error) {
+func (e *Engine) hasPayment(ctx context.Context, tx pgx.Tx, subjectID uuid.UUID) (bool, error) {
 	var found bool
-	err := e.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM `+e.opt.Table+` WHERE subject_id = $1)`, subjectID).Scan(&found)
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM `+e.opt.Table+` WHERE subject_id = $1)`, subjectID).Scan(&found)
 	return found, err
 }
 

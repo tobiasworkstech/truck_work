@@ -56,6 +56,14 @@ jobs:
         run: make test-go-integration
         env:
           TEST_DATABASE_DSN: postgres://truckwork:truckwork@localhost:5432/truckwork?sslmode=disable
+      # Again with one connection per pool: code that goes back to the pool
+      # while it holds a transaction or open rows then hangs every time, not
+      # only under load. The first run keeps the real concurrency.
+      - name: go test (integration, one-connection pool)
+        run: make test-go-integration
+        env:
+          TEST_DATABASE_DSN: postgres://truckwork:truckwork@localhost:5432/truckwork?sslmode=disable&pool_max_conns=1
+          GOFLAGS: -timeout=2m
 
   web:
     name: Web ${{ matrix.app }} (typecheck + unit tests)

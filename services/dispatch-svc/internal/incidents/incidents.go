@@ -93,9 +93,15 @@ func scan(s interface{ Scan(...any) error }, i *Incident) error {
 		&i.CreatedAt, &i.ResolvedAt, &i.ResolvedNote, &i.PhotoKey)
 }
 
-func (r *Repo) one(ctx context.Context, where string, args ...any) (Incident, error) {
+// querier is the pool, or the transaction of a caller that has one open and so
+// must not take a second connection.
+type querier interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+func one(ctx context.Context, db querier, where string, args ...any) (Incident, error) {
 	var i Incident
-	err := scan(r.pool.QueryRow(ctx, `SELECT `+columns+` FROM job_incidents `+where, args...), &i)
+	err := scan(db.QueryRow(ctx, `SELECT `+columns+` FROM job_incidents `+where, args...), &i)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Incident{}, ErrNotFound
 	}
@@ -106,12 +112,20 @@ func (r *Repo) one(ctx context.Context, where string, args ...any) (Incident, er
 }
 
 func (r *Repo) Get(ctx context.Context, id uuid.UUID) (Incident, error) {
-	return r.one(ctx, `WHERE id = $1`, id)
+	return get(ctx, r.pool, id)
+}
+
+func get(ctx context.Context, db querier, id uuid.UUID) (Incident, error) {
+	return one(ctx, db, `WHERE id = $1`, id)
 }
 
 // ByKey returns the report a reporter already sent under this key.
 func (r *Repo) ByKey(ctx context.Context, jobID uuid.UUID, reporter string, key uuid.UUID) (Incident, error) {
-	return r.one(ctx, `WHERE job_id = $1 AND reported_by = $2 AND idempotency_key = $3`, jobID, reporter, key)
+	return byKey(ctx, r.pool, jobID, reporter, key)
+}
+
+func byKey(ctx context.Context, db querier, jobID uuid.UUID, reporter string, key uuid.UUID) (Incident, error) {
+	return one(ctx, db, `WHERE job_id = $1 AND reported_by = $2 AND idempotency_key = $3`, jobID, reporter, key)
 }
 
 // Insert adds a report. created is false when the key was already used.
@@ -226,10 +240,13 @@ func (s *Service) Report(ctx context.Context, in NewIncident) (Incident, bool, e
 		return Incident{}, false, err
 	}
 	if !created {
+		// Under READ COMMITTED this statement sees the row that won.
+		i, err = byKey(ctx, tx, in.JobID, in.ReportedBy, in.Key)
+		// Nothing was written: free the connection before the storage call.
+		_ = tx.Rollback(ctx)
 		if in.PhotoKey != "" && s.obj != nil {
 			_ = s.obj.Delete(ctx, in.PhotoKey)
 		}
-		i, err = s.repo.ByKey(ctx, in.JobID, in.ReportedBy, in.Key)
 		return i, false, err
 	}
 	if err := s.audit.WriteTx(ctx, tx, audit.Entry{
@@ -271,7 +288,7 @@ func (s *Service) Resolve(ctx context.Context, id uuid.UUID, note, by string) (I
 		UPDATE job_incidents SET status = 'resolved', resolved_at = now(), resolved_note = $2, resolved_by = $3
 		WHERE id = $1 AND status = 'open' RETURNING `+columns, id, note, by), &i)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return s.repo.Get(ctx, id)
+		return get(ctx, tx, id)
 	}
 	if err != nil {
 		return Incident{}, fmt.Errorf("resolve incident: %w", err)

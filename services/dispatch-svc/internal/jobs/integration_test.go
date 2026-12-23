@@ -66,13 +66,14 @@ func seedCustomer(t *testing.T, repo *Repo, ctx context.Context) uuid.UUID {
 
 func TestIntegrationCreateAndGet(t *testing.T) {
 	repo, ctx := newRepo(t)
+	customer := seedCustomer(t, repo, ctx) // before Begin: it takes its own connection
 
 	tx, err := repo.pool.Begin(ctx)
 	if err != nil {
 		t.Fatalf("begin: %v", err)
 	}
 	created, err := repo.CreateTx(ctx, tx, CreateInput{
-		CustomerID:  seedCustomer(t, repo, ctx),
+		CustomerID:  customer,
 		Pickup:      "Warehouse 1",
 		Dropoff:     "Site B",
 		ScheduledAt: time.Now().Add(time.Hour),
