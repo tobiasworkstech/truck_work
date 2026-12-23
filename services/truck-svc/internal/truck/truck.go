@@ -9,6 +9,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/tobiasworkstech/truck_work/pkg/events"
 )
 
 var (
@@ -146,8 +148,34 @@ func (r *Repo) UpdateStatus(ctx context.Context, id uuid.UUID, status string) (I
 	return it, nil
 }
 
+// SetDriver assigns the truck to a driver, or to none. A retired truck keeps
+// what it had. Past inspections are not touched.
+func (r *Repo) SetDriver(ctx context.Context, id uuid.UUID, driverID *uuid.UUID) (Item, error) {
+	var it Item
+	err := r.pool.QueryRow(ctx, `
+		UPDATE trucks SET driver_id = $2, updated_at = NOW()
+		WHERE id = $1 AND status <> 'retired'
+		RETURNING id, name, type, status, location, driver_id, created_at, updated_at`, id, driverID).
+		Scan(&it.ID, &it.Name, &it.Type, &it.Status, &it.Location, &it.DriverID, &it.CreatedAt, &it.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Retired is final, so this read cannot race back.
+		if _, err := r.Get(ctx, id); err != nil {
+			return Item{}, err
+		}
+		return Item{}, ErrRetired
+	}
+	return it, err
+}
+
 type Service struct {
 	repo *Repo
+	pub  *events.Publisher
+}
+
+// WithPublisher sets where defect reports are announced.
+func (s *Service) WithPublisher(pub *events.Publisher) *Service {
+	s.pub = pub
+	return s
 }
 
 func NewService(repo *Repo) *Service {
@@ -181,4 +209,8 @@ func (s *Service) Get(ctx context.Context, id uuid.UUID) (Item, error) {
 
 func (s *Service) UpdateStatus(ctx context.Context, id uuid.UUID, status string) (Item, error) {
 	return s.repo.UpdateStatus(ctx, id, status)
+}
+
+func (s *Service) SetDriver(ctx context.Context, id uuid.UUID, driverID *uuid.UUID) (Item, error) {
+	return s.repo.SetDriver(ctx, id, driverID)
 }

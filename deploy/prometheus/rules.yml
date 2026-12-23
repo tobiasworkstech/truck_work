@@ -42,3 +42,52 @@ groups:
         annotations:
           summary: "NATS publish errors on {{ $labels.service }}"
           description: "Service {{ $labels.service }} is failing to publish to subject {{ $labels.subject }}."
+
+  # Business state (OPS-18). max() because every replica reports the same
+  # numbers from the shared database.
+  - name: truckwork.business
+    rules:
+      - alert: LateJobs
+        expr: max(truckwork_jobs_late) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Jobs are late for pickup"
+          description: "{{ $value }} job(s) past their pickup time and not picked up."
+
+      - alert: OpenIncidents
+        expr: max(truckwork_incidents_open) > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Problems from the road are still open"
+          description: "{{ $value }} incident(s) not resolved for 30 minutes."
+
+      - alert: CompletedJobsWithoutInvoice
+        expr: max(truckwork_completed_jobs_without_invoice) > 0
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Completed jobs have no invoice"
+          description: "{{ $value }} completed job(s) of the last 30 days have no invoice."
+
+      - alert: CompletedJobsWithoutPayout
+        expr: max(truckwork_completed_jobs_without_payout) > 0
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Completed jobs have no payout"
+          description: "{{ $value }} completed job(s) of the last 30 days have no payout."
+
+      - alert: PaymentsStuckProcessing
+        expr: max by (kind) (truckwork_payments_oldest_processing_seconds) > 900
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A {{ $labels.kind }} payment is stuck"
+          description: "The oldest processing payment is {{ humanizeDuration $value }} old."

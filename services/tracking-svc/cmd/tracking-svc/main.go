@@ -105,7 +105,7 @@ func main() {
 
 	repo := tracking.NewRepo(pool)
 	svc := tracking.NewService(repo, pool, pub)
-	h := tracking.NewHandler(svc, logger)
+	h := tracking.NewHandler(svc, logger).WithEstimator(tracking.NewEstimator(cfg.OSRMBaseURL))
 
 	// Project job ownership off the JOBS stream so history reads can be
 	// scoped to the owning driver/customer without a sync call to

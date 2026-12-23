@@ -6,6 +6,13 @@ import { AutoRefresh } from '../components/AutoRefresh';
 import { ErrorBox } from '../components/ErrorBox';
 import { StatusBadge } from '../components/StatusBadge';
 import { useSession, loginRedirect } from '../auth/session';
+import {
+  isProcessing,
+  paymentView,
+  PROCESSING_REFRESH_MS,
+  showSimulatedNote,
+  SIMULATED_NOTE,
+} from '../util/payment';
 
 const REFRESH_MS = 8000;
 
@@ -17,7 +24,8 @@ export function MyInvoices() {
     queryKey: ['customer-invoices', claims?.sub],
     queryFn: () => invoicesApi.list({ customer_id: claims?.sub }),
     enabled: !!claims,
-    refetchInterval: REFRESH_MS,
+    refetchInterval: (query) =>
+      query.state.data?.items.some(isProcessing) ? PROCESSING_REFRESH_MS : REFRESH_MS,
   });
 
   if (loading && !claims) return <p className="muted">Checking session…</p>;
@@ -43,12 +51,13 @@ export function MyInvoices() {
   }
 
   if (q.isLoading) return <p className="muted">Loading invoices...</p>;
-  if (q.error) return <ErrorBox error={q.error} />;
+  if (q.error && !q.data) return <ErrorBox error={q.error} />;
 
   const invoices = q.data?.items ?? [];
   const totalOpen = invoices
     .filter((invoice) => invoice.status !== 'paid' && invoice.status !== 'cancelled')
     .reduce((sum, invoice) => sum + invoice.amount, 0);
+  const refreshMs = invoices.some(isProcessing) ? PROCESSING_REFRESH_MS : REFRESH_MS;
 
   return (
     <>
@@ -69,7 +78,7 @@ export function MyInvoices() {
       <div className="card">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
           <h2 style={{ margin: 0 }}>My Invoices</h2>
-          <AutoRefresh intervalMs={REFRESH_MS} lastUpdatedAt={q.dataUpdatedAt} />
+          <AutoRefresh intervalMs={refreshMs} lastUpdatedAt={q.dataUpdatedAt} />
         </div>
         {invoices.length === 0 ? (
           <div className="empty">
@@ -82,18 +91,22 @@ export function MyInvoices() {
               <Link key={invoice.id} to={`/invoices/${invoice.id}`} className="list-item">
                 <div className="top">
                   <span className="title">{currency(invoice.amount)}</span>
-                  <StatusBadge status={invoice.status} />
+                  {invoice.on_hold ? <span className="badge pending">On hold</span> : <StatusBadge status={invoice.status} />}
                 </div>
                 <span className="sub">
                   invoice {invoice.id.slice(0, 8)}
                   {invoice.job_id ? ` · job ${invoice.job_id.slice(0, 8)}` : ''}
                   {' · '}
                   {new Date(invoice.created_at).toLocaleDateString()}
+                  {invoice.on_hold ? ' · Paused while we check your report' : ''}
+                  {paymentView(invoice) === 'processing' ? ' · Payment processing' : ''}
+                  {paymentView(invoice) === 'failed' ? ' · Payment failed' : ''}
                 </span>
               </Link>
             ))}
           </div>
         )}
+        {invoices.some(showSimulatedNote) && <p className="muted sim-note">{SIMULATED_NOTE}</p>}
       </div>
     </>
   );

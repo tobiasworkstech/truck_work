@@ -85,6 +85,11 @@ class Job {
     this.notes,
     this.scheduledAt,
     this.createdAt,
+    this.offerExpiresAt,
+    this.orderId,
+    this.loadNumber,
+    this.material,
+    this.unreadMessages = 0,
   });
 
   final String id;
@@ -117,6 +122,40 @@ class Job {
   final DateTime? scheduledAt;
   final DateTime? createdAt;
 
+  /// When an offer lapses; null when not offered or from an older server.
+  final DateTime? offerExpiresAt;
+
+  /// Set on loads of an order; [material] may also be set on its own.
+  final String? orderId;
+  final int? loadNumber;
+  final String? material;
+
+  /// Messages from the other side not yet read; 0 when the server sends none.
+  final int unreadMessages;
+
+  Job withStatus(JobStatus status) => Job(
+        id: id,
+        status: status,
+        customerId: customerId,
+        driverId: driverId,
+        customerName: customerName,
+        driverName: driverName,
+        pickupAddress: pickupAddress,
+        pickupLat: pickupLat,
+        pickupLng: pickupLng,
+        dropoffAddress: dropoffAddress,
+        dropoffLat: dropoffLat,
+        dropoffLng: dropoffLng,
+        notes: notes,
+        scheduledAt: scheduledAt,
+        createdAt: createdAt,
+        offerExpiresAt: offerExpiresAt,
+        orderId: orderId,
+        loadNumber: loadNumber,
+        material: material,
+        unreadMessages: unreadMessages,
+      );
+
   factory Job.fromJson(Map<String, dynamic> json) => Job(
         id: json['id'] as String,
         status: jobStatusFromString(json['status'] as String?),
@@ -137,5 +176,11 @@ class Job {
         createdAt: json['created_at'] != null
             ? DateTime.tryParse(json['created_at'] as String)
             : null,
+        offerExpiresAt:
+            DateTime.tryParse(json['offer_expires_at'] as String? ?? ''),
+        orderId: json['order_id'] as String?,
+        loadNumber: (json['load_number'] as num?)?.toInt(),
+        material: json['material'] as String?,
+        unreadMessages: (json['unread_messages'] as num?)?.toInt() ?? 0,
       );
 }

@@ -3,22 +3,24 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:truck_work_core/truck_work_core.dart';
 
+import '../util/load.dart';
+import '../widgets/duty_switch.dart';
+import '../widgets/offer_countdown.dart';
+import '../widgets/queue_banner.dart';
+import 'vehicle_check_screen.dart';
+
 /// Polls every 8s so newly offered jobs appear without the driver having to
 /// pull-to-refresh. Backs off silently on transient errors instead of throwing.
-final _driverJobsProvider = StreamProvider.autoDispose<List<Job>>((ref) async* {
+final _driverJobsProvider = StreamProvider.autoDispose<List<Job>>((ref) {
   final api = ref.watch(dispatchApiProvider);
-  final auth = ref.watch(authControllerProvider);
-  List<Job>? last;
-  while (true) {
-    try {
-      last = _byNewestCreated(await api.listJobs(driverId: auth.subject));
-      yield last;
-    } catch (e) {
-      if (last == null) rethrow;
-      yield last;
-    }
-    await Future<void>.delayed(const Duration(seconds: 8));
-  }
+  // Not the whole state: a token refresh must not reload the screen.
+  final subject =
+      ref.watch(authControllerProvider.select((a) => a.subject));
+  return pollStream<List<Job>>(
+    ref,
+    () async => _byNewestCreated(await api.listJobs(driverId: subject)),
+    every: const Duration(seconds: 8),
+  );
 });
 
 // Newest-created first: the API sorts by scheduled_at, so a job booked
@@ -44,6 +46,27 @@ class JobsListScreen extends ConsumerWidget {
     final jobs = ref.watch(_driverJobsProvider);
     final tracking = ref.watch(locationTrackerProvider);
     final theme = Theme.of(context);
+    ref.listen<AsyncValue<List<Job>>>(_driverJobsProvider, (previous, next) {
+      final before = previous?.valueOrNull, after = next.valueOrNull;
+      // A trip started, ended or taken away shows up here first.
+      String key(List<Job>? jobs) =>
+          [for (final j in jobs ?? const <Job>[]) '${j.id} ${j.status}'].join();
+      if (after != null && key(before) != key(after)) {
+        ref.read(tripTrackingProvider).refresh();
+      }
+      if (before == null || after == null) return;
+      final kept = {for (final j in after) j.id};
+      final queue = ref.read(tripQueueProvider);
+      for (final job in before) {
+        if (kept.contains(job.id)) continue;
+        // A job can only be moved while it is under way; the queued step
+        // counts, as the server may not have heard of it yet.
+        if (_underWay.contains(job.status) ||
+            _underWay.contains(tripViewFor(job, null, queue).status)) {
+          _announceIfGone(context, ref, job);
+        }
+      }
+    });
 
     return Scaffold(
       backgroundColor: theme.colorScheme.surface,
@@ -61,15 +84,29 @@ class JobsListScreen extends ConsumerWidget {
             ),
           IconButton(
             icon: const Icon(Icons.refresh),
-            onPressed: () => ref.invalidate(_driverJobsProvider),
+            onPressed: () {
+              ref.invalidate(_driverJobsProvider);
+              ref.invalidate(myDriverProvider);
+            },
           ),
           IconButton(
             icon: const Icon(Icons.logout),
-            onPressed: () => ref.read(authControllerProvider.notifier).logout(),
+            onPressed: () => _logout(context, ref),
           ),
         ],
       ),
-      body: jobs.when(
+      floatingActionButton: FloatingActionButton.extended(
+        heroTag: 'vehicle-check',
+        icon: const Icon(Icons.fact_check_outlined),
+        label: const Text('Vehicle check'),
+        onPressed: () => Navigator.of(context, rootNavigator: true).push(
+          MaterialPageRoute<void>(builder: (_) => const VehicleCheckScreen()),
+        ),
+      ),
+      body: Column(children: [
+        const QueueBanner(),
+        const DutySwitch(),
+        Expanded(child: jobs.when(
         loading: () => const _JobsSkeleton(),
         error: (e, _) => _ErrorState(message: 'Failed to load: $e', onRetry: () => ref.invalidate(_driverJobsProvider)),
         data: (list) => list.isEmpty
@@ -79,9 +116,13 @@ class JobsListScreen extends ConsumerWidget {
                 hint: 'Pull down to refresh — new jobs will appear here.',
               )
             : RefreshIndicator(
-                onRefresh: () async => ref.invalidate(_driverJobsProvider),
+                onRefresh: () async {
+                  ref.invalidate(_driverJobsProvider);
+                  ref.invalidate(myDriverProvider);
+                },
                 child: ListView.builder(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                  // Room to scroll the last card clear of the button.
+                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
                   itemCount: list.length,
                   itemBuilder: (_, i) => TweenAnimationBuilder<double>(
                     tween: Tween(begin: 0, end: 1),
@@ -95,8 +136,64 @@ class JobsListScreen extends ConsumerWidget {
                   ),
                 ),
               ),
-      ),
+        )),
+      ]),
     );
+  }
+
+  static const _underWay = [
+    JobStatus.accepted,
+    JobStatus.enRoute,
+    JobStatus.onSite,
+    JobStatus.enRouteDropoff,
+  ];
+
+  /// Says so when a job has been taken away, after asking for it by itself:
+  /// dropping out of the list alone could be a shortened list.
+  Future<void> _announceIfGone(
+      BuildContext context, WidgetRef ref, Job job) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await ref.read(dispatchApiProvider).getJob(job.id);
+    } on DioException catch (e) {
+      if (!const [403, 404].contains(e.response?.statusCode)) return;
+      final route = [job.pickupAddress, job.dropoffAddress].nonNulls.join(' to ');
+      messenger.showSnackBar(SnackBar(
+        duration: const Duration(seconds: 10),
+        content: Text(route.isEmpty
+            ? 'A job is no longer assigned to you.'
+            : 'The job $route is no longer assigned to you.'),
+      ));
+    } catch (_) {}
+  }
+
+  Future<void> _logout(BuildContext context, WidgetRef ref) async {
+    final auth = ref.read(authControllerProvider.notifier);
+    final pending = ref.read(tripQueueProvider).pendingCount;
+    if (pending > 0) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Sign out with unsent work?'),
+          content: Text(
+            '$pending action${pending == 1 ? ' has' : 's have'} not been sent. '
+            'They stay on this device and are sent when you sign in again.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Stay'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Sign out'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    await auth.logout();
   }
 }
 
@@ -108,8 +205,9 @@ class _JobCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final customer = job.customerId == null ? null : job.customerLabel;
-    final isUrgent = job.status == JobStatus.offered;
-    final accent = _statusAccent(theme, job.status);
+    final status = tripViewFor(job, null, ref.watch(tripQueueProvider)).status;
+    final isUrgent = status == JobStatus.offered;
+    final accent = _statusAccent(theme, status);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
@@ -134,7 +232,7 @@ class _JobCard extends ConsumerWidget {
               children: [
                 Row(
                   children: [
-                    StatusBadge.job(job.status),
+                    StatusBadge.job(status),
                     const Spacer(),
                     if (job.scheduledAt != null)
                       Text(
@@ -145,6 +243,10 @@ class _JobCard extends ConsumerWidget {
                       ),
                   ],
                 ),
+                if (isUrgent && job.offerExpiresAt != null) ...[
+                  const SizedBox(height: 8),
+                  OfferCountdown(expiresAt: job.offerExpiresAt),
+                ],
                 const SizedBox(height: 12),
                 _RouteRow(
                   icon: Icons.upload_outlined,
@@ -166,6 +268,27 @@ class _JobCard extends ConsumerWidget {
                   lat: job.dropoffLat,
                   lng: job.dropoffLng,
                 ),
+                if (job.unreadMessages > 0) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Icon(Icons.mark_chat_unread_outlined,
+                          size: 16, color: theme.colorScheme.primary),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          unreadLabel(job.unreadMessages),
+                          style: theme.textTheme.bodySmall
+                              ?.copyWith(color: theme.colorScheme.primary),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+                if (loadSummary(job) != null) ...[
+                  const SizedBox(height: 10),
+                  Text(loadSummary(job)!, style: theme.textTheme.bodySmall),
+                ],
                 if (customer != null || job.notes != null) ...[
                   const SizedBox(height: 12),
                   Divider(height: 1, color: theme.colorScheme.outlineVariant),
@@ -354,7 +477,8 @@ class _ErrorState extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Center(
-      child: Padding(
+      // Scrolls: a long message under the queue banner must not overflow.
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(32),
         child: Column(
           mainAxisSize: MainAxisSize.min,

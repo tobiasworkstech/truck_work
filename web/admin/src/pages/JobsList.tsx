@@ -29,6 +29,7 @@ import { LoadMore } from '../components/LoadMore';
 import { StatusBadge } from '../components/StatusBadge';
 import { SearchableSelect } from '../components/SearchableSelect';
 import { statusText } from '../util/status';
+import { statusLabel } from '../util/payment';
 
 const REFRESH_MS = 5000;
 const PAGE_SIZE = 50;
@@ -68,7 +69,7 @@ export function JobsList() {
   const driverByID = new Map((drivers || []).map((d) => [d.id, d.name] as const));
   const customerByID = new Map((customers || []).map((c) => [c.id, c.name] as const));
   const invoiceByJob = indexByJobId(invoices?.items ?? []);
-  const payoutByJob = indexByJobId(payouts?.items ?? []);
+  const payoutByJob = indexByJobId((payouts?.items ?? []).filter((p) => p.kind !== 'expenses'));
 
   return (
     <div className="card">
@@ -135,7 +136,14 @@ export function JobsList() {
           <tbody>
             {jobs.map((j) => (
               <tr key={j.id}>
-                <td><StatusBadge status={j.status} /></td>
+                <td>
+                  <StatusBadge status={j.status} />
+                  {Boolean(j.unread_messages) && (
+                    <Link to={`/jobs/${j.id}`} className="unread-link">
+                      {j.unread_messages} unread
+                    </Link>
+                  )}
+                </td>
                 <td>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                     <RouteCell label={j.pickup} lat={j.pickup_lat} lng={j.pickup_lng} primary />
@@ -152,7 +160,7 @@ export function JobsList() {
                   {(() => {
                     const inv = invoiceByJob.get(j.id);
                     return inv
-                      ? <Link to="/invoices" title={`$${inv.amount.toFixed(2)}`}><span className={`badge ${financeBadgeClass(inv.status)}`}>{inv.status}</span></Link>
+                      ? <Link to="/invoices" title={`$${inv.amount.toFixed(2)}`}><span className={`badge ${financeBadgeClass(inv.status)}`}>{statusLabel(inv.status)}</span></Link>
                       : <span className="muted">—</span>;
                   })()}
                 </td>
@@ -160,7 +168,7 @@ export function JobsList() {
                   {(() => {
                     const p = payoutByJob.get(j.id);
                     return p
-                      ? <Link to="/payouts" title={`$${p.amount.toFixed(2)}`}><span className={`badge ${financeBadgeClass(p.status)}`}>{p.status}</span></Link>
+                      ? <Link to="/payouts" title={`$${p.amount.toFixed(2)}`}><span className={`badge ${financeBadgeClass(p.status)}`}>{statusLabel(p.status)}</span></Link>
                       : <span className="muted">—</span>;
                   })()}
                 </td>

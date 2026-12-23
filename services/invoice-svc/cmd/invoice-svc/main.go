@@ -16,6 +16,7 @@ import (
 	"github.com/tobiasworkstech/truck_work/pkg/metrics"
 	"github.com/tobiasworkstech/truck_work/pkg/natsx"
 	"github.com/tobiasworkstech/truck_work/pkg/objstore"
+	"github.com/tobiasworkstech/truck_work/pkg/payments"
 	"github.com/tobiasworkstech/truck_work/pkg/pg"
 	"github.com/tobiasworkstech/truck_work/pkg/tracing"
 	"github.com/tobiasworkstech/truck_work/services/invoice-svc/internal/config"
@@ -33,6 +34,12 @@ func main() {
 		os.Exit(1)
 	}
 	if err := auth.CheckDevLogin(cfg.AuthEnabled, cfg.DevLoginEnabled); err != nil {
+		logger.Error("startup blocked", "err", err)
+		os.Exit(1)
+	}
+
+	payCfg, err := payments.ConfigFromEnv(os.Getenv)
+	if err != nil {
 		logger.Error("startup blocked", "err", err)
 		os.Exit(1)
 	}
@@ -125,7 +132,16 @@ func main() {
 		logger.Info("minio connected", "bucket", cfg.MinIOBucket)
 	}
 
-	h := invoice.NewHandler(svc, enricher, fetcher, logger)
+	// The engine exists without a provider too: it reads earlier attempts and
+	// reopens returned invoices.
+	pay := payments.NewEngine(invoice.PaymentOptions(payCfg), pool, payCfg.NewProvider(),
+		invoice.NewPaymentSubject(svc), pub, rec, logger)
+	if pay.Enabled() {
+		logger.Warn("payments use a SIMULATED bank; no real money moves", "bank_url", payCfg.BankURL)
+		go pay.Run(ctx)
+	}
+	go pay.RunMetrics(ctx, mreg.Reg)
+	h := invoice.NewHandler(svc, enricher, fetcher, logger).UsePayments(pay)
 
 	consumer := invoice.NewConsumer(js, svc, logger)
 	if err := consumer.Run(ctx); err != nil {

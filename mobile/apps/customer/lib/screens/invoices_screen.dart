@@ -3,26 +3,29 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:truck_work_core/truck_work_core.dart';
 
+/// True while a screen lies over the list.
+final _listCoveredProvider = Provider((_) => ValueNotifier(false));
+
 /// Invoices change less often than jobs/tickets; poll every 30s so new
-/// invoices show up without manual refresh but without hammering the API.
-final _invoicesProvider = StreamProvider.autoDispose<List<Invoice>>((ref) async* {
+/// invoices show up without manual refresh but without hammering the API,
+/// and every 5s while a payment on screen is processing.
+final _invoicesProvider = StreamProvider.autoDispose<List<Invoice>>((ref) {
   final api = ref.watch(invoiceApiProvider);
-  final auth = ref.watch(authControllerProvider);
-  if (auth.subject == null) {
-    yield const [];
-    return;
-  }
-  List<Invoice>? last;
-  while (true) {
-    try {
-      last = await api.listForCustomer(auth.subject!);
-      yield last;
-    } catch (e) {
-      if (last == null) rethrow;
-      yield last;
-    }
-    await Future<void>.delayed(const Duration(seconds: 30));
-  }
+  // Not the whole state: a token refresh must not reload the screen.
+  final subject =
+      ref.watch(authControllerProvider.select((a) => a.subject));
+  if (subject == null) return Stream.value(const []);
+  final covered = ref.watch(_listCoveredProvider);
+  return pollStream<List<Invoice>>(
+    ref,
+    () => api.listForCustomer(subject),
+    every: const Duration(seconds: 30),
+    next: (list) => Duration(
+        seconds: !covered.value &&
+                list.any((i) => i.payment?.state == PaymentState.processing)
+            ? 5
+            : 30),
+  );
 });
 
 class InvoicesScreen extends ConsumerWidget {
@@ -45,6 +48,8 @@ class InvoicesScreen extends ConsumerWidget {
         ],
       ),
       body: invoices.when(
+        // A refresh without signal keeps the list on screen.
+        skipError: invoices.valueOrNull?.isNotEmpty ?? false,
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => Center(child: Text('Failed to load: $e')),
         data: (list) => list.isEmpty
@@ -62,13 +67,26 @@ class InvoicesScreen extends ConsumerWidget {
   }
 }
 
-class _InvoiceCard extends StatelessWidget {
+class _InvoiceCard extends ConsumerWidget {
   const _InvoiceCard({required this.invoice});
   final Invoice invoice;
 
+  Future<void> _open(BuildContext context, WidgetRef ref) async {
+    final covered = ref.read(_listCoveredProvider)..value = true;
+    await context.push('/invoices/${invoice.id}');
+    covered.value = false;
+    // It may have been paid there.
+    if (context.mounted) ref.invalidate(_invoicesProvider);
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final problem = switch (invoice.payment?.state) {
+      PaymentState.failed => 'Payment failed',
+      PaymentState.returned => 'Payment returned',
+      _ => invoice.held ? 'On hold: problem reported' : null,
+    };
     final accent = _statusAccent(theme, invoice.status);
 
     return Padding(
@@ -79,7 +97,7 @@ class _InvoiceCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(14),
         child: InkWell(
           borderRadius: BorderRadius.circular(14),
-          onTap: () => context.push('/invoices/${invoice.id}'),
+          onTap: () => _open(context, ref),
           child: Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
@@ -116,11 +134,22 @@ class _InvoiceCard extends StatelessWidget {
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
                       ),
+                      if (problem != null)
+                        Text(
+                          problem,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.error,
+                          ),
+                        ),
                     ],
                   ),
                 ),
                 const SizedBox(width: 12),
-                StatusBadge.invoice(invoice.status),
+                // A long status wraps rather than pushing off the card.
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 140),
+                  child: StatusBadge.invoice(invoice.status),
+                ),
               ],
             ),
           ),
@@ -131,7 +160,8 @@ class _InvoiceCard extends StatelessWidget {
 
   static Color _statusAccent(ThemeData theme, String? s) => switch (s) {
         'paid' => Colors.green.shade700,
-        'overdue' => theme.colorScheme.error,
+        'processing' => theme.colorScheme.primary,
+        'overdue' || 'payment_returned' => theme.colorScheme.error,
         'pending' => Colors.orange.shade700,
         _ => theme.colorScheme.outline,
       };

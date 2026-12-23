@@ -498,7 +498,7 @@
         <div class="flier-logo" id="flierLogo"></div>
         <div class="flier-name-row">
           <h1 class="flier-name">TRUCK WORK</h1>
-          <span class="badge">v0.1.0 · Apache-2.0</span>
+          <span class="badge">v0.2.0 · Apache-2.0</span>
         </div>
         <p class="flier-tagline">
           Open-source dispatch, ticketing, GPS tracking, invoicing &amp; payouts —
@@ -615,7 +615,7 @@
     <div class="grid cols-3" style="flex:1; min-height:0">
       <div class="card ours">
         <h3>What it is</h3>
-        <p class="muted" style="margin:6px 0 8px">An end-to-end platform connecting dispatchers, drivers and customers around the lifecycle of a job — from creation, assignment, GPS tracking and on-site ticketing, through invoicing and payout.</p>
+        <p class="muted" style="margin:6px 0 8px">An end-to-end platform connecting dispatchers, drivers and customers around the lifecycle of a job — from booking requests and orders, through assignment, GPS tracking and on-site ticketing, to invoicing, payout and settlement statements.</p>
         <ul>
           <li>Microservices in <b>Go</b>, async over <b>NATS JetStream</b></li>
           <li><b>React + Vite</b> SPAs (admin desktop, customer portal)</li>
@@ -628,7 +628,7 @@
         <h3>Qualities</h3>
         <ul>
           <li><b>Bounded contexts</b> — one DB module per service, three-layer split (Repo / Service / Handler)</li>
-          <li><b>Event-driven</b> — CloudEvents-style envelope on JetStream (<span class="pill">jobs.*</span> <span class="pill">tickets.*</span> <span class="pill">tracking.*</span>)</li>
+          <li><b>Event-driven</b> — CloudEvents-style envelope on JetStream (<span class="pill">jobs.*</span> <span class="pill">bookings.*</span> <span class="pill">tickets.*</span> <span class="pill">tracking.*</span> <span class="pill">payments.*</span>)</li>
           <li><b>Idempotent consumers</b> — durable named JetStream consumers, dedupe via DB constraints</li>
           <li><b>Forward-only migrations</b> embedded per service</li>
           <li><b>Fail-closed auth</b> — Keycloak OIDC; a service exits if discovery keeps failing at boot</li>
@@ -656,7 +656,7 @@
           </div>
         </div>
         <h3 style="margin-top:14px">Status</h3>
-        <p class="muted" style="margin:6px 0">Version 0.1.0 is a development stack: seven Go services, the <b>api-gateway</b>, two web apps and two Flutter apps, with a transactional outbox, audit log, pagination, geofence events, email and SMS providers, tests and CI. Run only locally, on simulators and emulators. Not built yet: push notifications, automatic pricing and a production deployment.</p>
+        <p class="muted" style="margin:6px 0">Version 0.2.0 is a development stack: seven Go services, the <b>api-gateway</b>, two web apps and two Flutter apps, with booking requests, orders, a dispatch board, offline driver actions, SIMULATED payments and a rule-based role simulator. Run only locally, on simulators and emulators. No real money is involved. Not built yet: push notifications, automatic pricing and a production deployment.</p>
       </div>
     </div>
   </section>
@@ -743,19 +743,19 @@
       <div>
         <h3>Operations control surface</h3>
         <p class="muted" style="margin:4px 0">React + Vite SPA at <code>web/admin</code>. Talks to the services through the api-gateway. Uses MapLibre GL for the live map.</p>
-        <div style="margin-top:6px"><span class="pill ours">web/admin</span> <span class="pill ours">dispatch-svc</span> <span class="pill ours">ticket-svc</span> <span class="pill ours">truck-svc</span> <span class="pill ours">invoice-svc</span> <span class="pill ours">tracking-svc</span> <span class="pill oss">MapLibre GL</span> <span class="pill oss">OpenFreeMap</span> <span class="pill oss">Keycloak</span></div>
+        <div style="margin-top:6px"><span class="pill ours">web/admin</span> <span class="pill ours">dispatch-svc</span> <span class="pill ours">ticket-svc</span> <span class="pill ours">truck-svc</span> <span class="pill ours">invoice-svc</span> <span class="pill ours">payout-svc</span> <span class="pill ours">tracking-svc</span> <span class="pill oss">MapLibre GL</span> <span class="pill oss">OpenFreeMap</span> <span class="pill oss">Keycloak</span></div>
       </div>
     </div>
     <div class="features">
-      <div class="feature"><b>Job board</b><span class="muted">Create, assign, monitor jobs — each row shows its <b>invoice + payout status</b> joined live on <code>job_id</code>. Status transitions guarded by <code>SELECT FOR UPDATE</code> and owner-only for drivers.</span></div>
-      <div class="feature"><b>Customers & drivers CRUD</b><span class="muted">Owned by dispatch-svc. Server-side authorization on every route.</span></div>
+      <div class="feature"><b>Jobs and dispatch board</b><span class="muted">Create and offer jobs, by drag or from a list, with suggested drivers. Offers expire; a timeline keeps every status change. Each row shows <b>invoice + payout status</b>.</span></div>
+      <div class="feature"><b>Booking and orders</b><span class="muted">Approve or decline customer haul requests. Order several loads at once, on a repeating schedule if wanted.</span></div>
+      <div class="feature"><b>Problems and messages</b><span class="muted">See problem reports, move a job under way to another driver and message its driver. Waiting time suggests charges; amounts are never changed.</span></div>
+      <div class="feature"><b>People and trucks</b><span class="muted">Customers, drivers and duty status. Trucks with a status FSM, assigned driver and vehicle checks; an unsafe one goes to <code>maintenance</code>.</span></div>
       <div class="feature"><b>Live truck map</b><span class="muted">MapLibre GL with OpenFreeMap tiles, live positions from tracking-svc.</span></div>
-      <div class="feature"><b>Ticket review</b><span class="muted">Photos streamed through ticket-svc after an access check; the bucket is never public.</span></div>
-      <div class="feature"><b>Truck inventory</b><span class="muted">Fleet status behind a real FSM (<code>available · in_use · maintenance · retired</code>, row-locked, retired terminal).</span></div>
-      <div class="feature"><b>Invoices</b><span class="muted">A completed job drafts a $0 invoice; an admin sets the amount. PDF and CSV export.</span></div>
-      <div class="feature"><b>Dashboards</b><span class="muted">Seven Grafana dashboards (Unified, Business, Customer, Driver, HTTP, NATS, Traces) over four datasources: Prometheus, Loki, Tempo and a read-only Postgres role. The optional, proprietary <code>grafana-assistant-app</code> adds a chat panel.</span></div>
-      <div class="feature"><b>RBAC</b><span class="muted">Keycloak roles <code>admin</code>, <code>dispatcher</code>. JWT validated by every service.</span></div>
-      <div class="feature"><b>One gateway</b><span class="muted">Web and mobile apps call the api-gateway, which limits origins and request rates.</span></div>
+      <div class="feature"><b>Tickets and disputes</b><span class="muted">Photos served only after an access check. A disputed ticket holds its invoice until staff resolve it.</span></div>
+      <div class="feature"><b>Money</b><span class="muted">Set amounts, PDF and CSV, decide on trip expenses, statement adjustments. Payments exist only against a <b>SIMULATED</b> bank.</span></div>
+      <div class="feature"><b>Dashboards</b><span class="muted">Eight Grafana dashboards, one of them Operations, with business metrics and alert rules. Alerts are not delivered anywhere.</span></div>
+      <div class="feature"><b>One gateway, checked roles</b><span class="muted">Limits origins and request rates and does not forward <code>/internal/</code> paths. Every service validates the JWT and the role.</span></div>
     </div>
   </section>
 
@@ -777,15 +777,15 @@
       </div>
     </div>
     <div class="features">
-      <div class="feature"><b>Inbox</b><span class="muted">Sees only own jobs — never trust client-side filtering.</span></div>
-      <div class="feature"><b>Accept / Reject</b><span class="muted"><code>/jobs/{id}/accept</code> and <code>/reject</code> answer an offer; later steps use <code>/status</code>.</span></div>
-      <div class="feature"><b>GPS streaming</b><span class="muted">POSTs to <code>tracking-svc /tracking/ping</code>; <code>simulate_tracking.sh</code> can drive it locally.</span></div>
-      <div class="feature"><b>On-site ticket capture</b><span class="muted">Photos and notes. ticket-svc stores photos in MinIO and keeps the keys in <code>photo_keys TEXT[]</code>.</span></div>
-      <div class="feature"><b>Auto-created tickets</b><span class="muted">ticket-svc consumes <code>jobs.assigned</code> and pre-creates the ticket — UNIQUE(job_id) for idempotency.</span></div>
-      <div class="feature"><b>Native camera & GPS</b><span class="muted">The Flutter app uses <code>image_picker</code> for the rear camera and <code>geolocator</code> for foreground GPS streaming; tracked positions land at <code>tracking-svc /tracking/ping</code>.</span></div>
-      <div class="feature"><b>Notes mid-trip</b><span class="muted">New <code>PATCH /tickets/{id}</code> lets the driver checkpoint notes without closing the ticket; survives the eventual <code>/complete</code> via Postgres <code>COALESCE</code>.</span></div>
-      <div class="feature"><b>Notifications</b><span class="muted">Payout-paid message by email or SMS (Twilio; logged in development). Push is not built yet.</span></div>
-      <div class="feature"><b>Token sign-in</b><span class="muted">Dev-login shortcut + OIDC PKCE via <code>flutter_appauth</code>.</span></div>
+      <div class="feature"><b>Own jobs and duty</b><span class="muted">Goes on and off duty and sees only own jobs; the server filters, never the client.</span></div>
+      <div class="feature"><b>Offers</b><span class="muted">Countdown on each offer; accept, or reject with a reason. Later steps use <code>/status</code>.</span></div>
+      <div class="feature"><b>Background location</b><span class="muted">Positions go to <code>/tracking/ping</code> during a trip, also with the app in the background. Tried on a simulator and an emulator only; failed positions are lost.</span></div>
+      <div class="feature"><b>Tickets</b><span class="muted">Photos and notes; notes can be saved mid-trip. The ticket is created when the job is accepted.</span></div>
+      <div class="feature"><b>Works without signal</b><span class="muted">Trip steps, photos, reports, checks, messages and expenses are saved on the phone and sent once, later.</span></div>
+      <div class="feature"><b>Vehicle check and problems</b><span class="muted">Checklist before a trip and problem reports with a photo. A simple checklist, not a legal compliance record.</span></div>
+      <div class="feature"><b>Messages and expenses</b><span class="muted">Messages with dispatch about a job; trip expenses with a receipt photo.</span></div>
+      <div class="feature"><b>Pay</b><span class="muted">Payout totals and a settlement statement as PDF. Job offers and payouts by SMS (logged in development); push is not built.</span></div>
+      <div class="feature"><b>Sign-in</b><span class="muted">OIDC PKCE via <code>flutter_appauth</code>, stays signed in; dev login is an opt-in shortcut.</span></div>
     </div>
   </section>
 
@@ -807,15 +807,15 @@
       </div>
     </div>
     <div class="features">
-      <div class="feature"><b>My jobs</b><span class="muted">Status, pickup, dropoff and schedule of each job.</span></div>
+      <div class="feature"><b>Haul requests and orders</b><span class="muted">Ask for a haul, follow or withdraw it, and follow orders load by load.</span></div>
+      <div class="feature"><b>My jobs</b><span class="muted">Status, timeline and an estimated arrival time.</span></div>
       <div class="feature"><b>Live position</b><span class="muted">The customer app follows the truck on a flutter_map map with OpenStreetMap tiles.</span></div>
-      <div class="feature"><b>Ticket photos</b><span class="muted">The app shows the delivery photos, streamed through ticket-svc.</span></div>
-      <div class="feature"><b>Invoices</b><span class="muted">List and PDF download once an amount is set.</span></div>
-      <div class="feature"><b>No online payment</b><span class="muted">Payments are not recorded or collected.</span></div>
+      <div class="feature"><b>Confirm or dispute</b><span class="muted">See the delivery photos, then confirm the ticket or dispute it.</span></div>
+      <div class="feature"><b>Invoices</b><span class="muted">List and PDF once an amount is set; a disputed one is on hold.</span></div>
+      <div class="feature"><b>Simulated payments</b><span class="muted">Off by default. With it on, paying goes to a <b>SIMULATED</b> bank: no real money moves.</span></div>
       <div class="feature"><b>Notifications</b><span class="muted">Job and invoice messages by email or SMS; locally email lands in Mailpit (<code>:8025</code>).</span></div>
-      <div class="feature"><b>Customer-scoped auth</b><span class="muted">Keycloak role <code>customer</code>; backend filters by <code>customer_id</code>.</span></div>
-      <div class="feature"><b>Multi-platform</b><span class="muted">Same backend powers web SPA and Flutter client.</span></div>
-      <div class="feature"><b>Privacy-aware logging</b><span class="muted">No PII in logs; never log raw JWTs or ticket bodies.</span></div>
+      <div class="feature"><b>Customer-scoped auth</b><span class="muted">Keycloak role <code>customer</code>; the backend filters by <code>customer_id</code>.</span></div>
+      <div class="feature"><b>Web and app</b><span class="muted">The same backend serves the web portal and the Flutter app.</span></div>
     </div>
   </section>
 
@@ -907,8 +907,8 @@
     <p class="muted" style="margin:0">
       No service ever sends a message inline with a request. Every notification starts as a
       <b>domain event</b> committed atomically with its data write, and the pipeline downstream is
-      at-least-once with storage-level dedupe — so a broker blip can delay a message but never lose
-      or double-send one.
+      at-least-once — so a broker blip delays a message rather than losing it. A redelivery can still send
+      twice (FR.md BUG-06).
     </p>
     <div class="grid cols-3 fit-cards" style="flex:1; min-height:0; margin-top:14px">
       <div class="card ours">
@@ -917,10 +917,10 @@
           <li><b>Event, atomically.</b> The producing service (dispatch / invoice / payout) writes the CloudEvents envelope into its <b>outbox table inside the same transaction</b> as the data row — <code>payouts.paid</code> commits with the status flip or not at all.</li>
           <li><b>Drainer → JetStream.</b> A background drainer publishes outbox rows to NATS with exponential backoff; transient broker failures retry, nothing drops.</li>
           <li><b>Durable consumer.</b> notification-svc subscribes with explicit acks and maps event → channel + recipient + copy:<br>
-            <code>jobs.created</code> → SMS to the <b>customer</b> · <code>invoices.created</code> → email to the <b>customer</b> · <code>payouts.paid</code> → SMS to the <b>driver</b>.</li>
+            <code>jobs.created</code> → SMS to the <b>customer</b> · <code>invoices.created</code> → email to the <b>customer</b> · <code>payouts.paid</code> → SMS to the <b>driver</b>. Also: job offers, declined requests, paid invoices, and staff emails for returned payments, unsafe trucks and disputes.</li>
           <li><b>Contacts resolution.</b> The event only carries a user <code>sub</code>; <code>HTTPContacts</code> calls dispatch-svc <code>GET /internal/contacts/{sub}</code> (constant-time static-bearer guard; user JWTs read 404) to turn it into a phone or email from <code>contact_info</code> — written by onboarding, dev personas seeded.</li>
           <li><b>Router → provider.</b> The per-channel provider does the actual send (right column).</li>
-          <li><b>Audit + dedupe.</b> A <code>notification_log</code> row records the delivery; partial <code>UNIQUE (event_id, channel)</code> makes JetStream redeliveries no-ops.</li>
+          <li><b>Audit + dedupe.</b> A <code>notification_log</code> row records the delivery; a partial <code>UNIQUE (event_id, channel)</code> keeps one row each, but the send happens first, so it does not stop a second send.</li>
         </ol>
       </div>
       <div class="card ours">
@@ -972,6 +972,7 @@
           <li><b>Fail-closed start</b> — auth off or dev login with auth on needs an explicit insecure switch.</li>
           <li><b>Gateway limits</b> — 50 requests per second per client, 25 MB bodies, origin allow-list, security headers, optional TLS.</li>
           <li><b>Cross-site requests</b> — writes with the session cookie, and sign-out, need an allowed origin.</li>
+          <li><b>Not forwarded</b> — <code>/internal/</code> paths and service <code>/metrics</code>.</li>
           <li><b>Photos</b> — private bucket, type checked on upload, served only to callers who may see the ticket.</li>
           <li><b>Audit log</b> written in the same transaction as the change.</li>
           <li><b>Containers</b> run as non-root; ports are published on <code>127.0.0.1</code> only.</li>
@@ -1385,7 +1386,7 @@ const archNodes = [
   {id:'truck',  label:'truck-svc',           sub:':8084',              x:494, y:274, w:174, h:54, kind:'ours', href:'http://localhost:8084/healthz', desc:'Fleet inventory + status.'},
   {id:'inv',    label:'invoice-svc',         sub:':8085',              x:494, y:346, w:174, h:54, kind:'ours', href:'http://localhost:8085/healthz', desc:'Invoices, PDFs, CSV export. A completed job makes a $0 draft; setting the amount publishes invoices.created.'},
   {id:'pay',    label:'payout-svc',          sub:':8086',              x:494, y:418, w:174, h:54, kind:'ours', href:'http://localhost:8086/healthz', desc:'Driver settlement. Consumes jobs.completed to draft a $0 payout (an admin sets the amount) and jobs.assigned to know the job\'s driver, MarkPaid wraps SELECT … FOR UPDATE + outbox + audit log in one tx.'},
-  {id:'notif',  label:'notification-svc',    sub:':8087',              x:494, y:490, w:184, h:54, kind:'ours', href:'http://localhost:8087/healthz', desc:'Email, SMS and push for jobs.created, invoices.created and payouts.paid. Providers are switched on by environment variables (SMTP, locally to Mailpit; Twilio; FCM), otherwise messages are only logged. Recipients come from dispatch-svc /internal/contacts. notification_log keeps one row per event and channel. Push needs device-token registration, which the apps do not do yet.'},
+  {id:'notif',  label:'notification-svc',    sub:':8087',              x:494, y:490, w:184, h:54, kind:'ours', href:'http://localhost:8087/healthz', desc:'Email, SMS and push for job, booking, invoice, payout, truck and dispute events. Providers are switched on by environment variables (SMTP, locally to Mailpit; Twilio; FCM), otherwise messages are only logged. Recipients come from dispatch-svc /internal/contacts. notification_log keeps one row per event and channel. Push needs device-token registration, which the apps do not do yet.'},
 
   // ---- Infra platform col (x=896) ----
   {id:'pg',     label:'PostgreSQL',          sub:'+ PostGIS',          x:896, y: 58, w:228, h:54, kind:'oss',  desc:'System of record. Forward-only embedded migrations per service.'},

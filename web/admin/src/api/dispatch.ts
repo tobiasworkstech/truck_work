@@ -1,3 +1,4 @@
+import { listOf } from '../util/list';
 import { dispatchApi } from './client';
 
 export interface Customer {
@@ -11,6 +12,10 @@ export interface Driver {
   id: string;
   name: string;
   status: string;
+  // Sent by dispatch-svc since availability was added.
+  on_duty?: boolean;
+  duty_changed_at?: string | null;
+  active_jobs?: number;
   created_at: string;
   updated_at: string;
 }
@@ -44,6 +49,9 @@ export interface Job {
   id: string;
   customer_id: string;
   driver_id?: string | null;
+  // Sent by the read endpoints only.
+  customer_name?: string;
+  driver_name?: string;
   status: JobStatus;
   pickup: string;
   pickup_lat?: number | null;
@@ -52,8 +60,38 @@ export interface Job {
   dropoff_lat?: number | null;
   dropoff_lng?: number | null;
   scheduled_at: string;
+  // Set only while the job is offered and offers expire.
+  offered_at?: string | null;
+  offer_expires_at?: string | null;
+  // Set on the loads of an order.
+  order_id?: string | null;
+  load_number?: number | null;
+  material?: string | null;
+  // Unresolved incidents; staff only.
+  open_incidents?: number;
+  // Messages from the driver not yet read; staff and driver only.
+  unread_messages?: number;
   created_at: string;
   updated_at: string;
+}
+
+export interface SuggestedDriver {
+  driver_id: string;
+  name: string;
+  on_duty?: boolean;
+  active_jobs?: number;
+  distance_meters?: number | null;
+  position_at?: string | null;
+}
+
+export interface Detention {
+  job_id: string;
+  on_site_minutes: number;
+  free_minutes: number;
+  billable_minutes: number;
+  customer_cents: number;
+  driver_cents: number;
+  running: boolean;
 }
 
 export interface CreateJobInput {
@@ -72,6 +110,78 @@ export interface JobsPage {
   next_cursor?: string;
 }
 
+export type AssignWarning = 'off_duty' | 'busy';
+
+export type AssignResult = Job & { warnings?: AssignWarning[] };
+
+export interface TimelineEvent {
+  from?: string | null;
+  to: string;
+  at: string;
+  actor_role: 'staff' | 'driver' | 'system';
+  driver_id?: string | null;
+  reason?: string | null;
+  note?: string | null;
+}
+
+export interface CancelDetails {
+  reason?: string;
+  note?: string;
+}
+
+export type BookingStatus = 'pending' | 'approved' | 'declined' | 'withdrawn';
+
+export interface BookingRequest {
+  id: string;
+  customer_id: string;
+  pickup: string;
+  pickup_lat?: number | null;
+  pickup_lng?: number | null;
+  dropoff: string;
+  dropoff_lat?: number | null;
+  dropoff_lng?: number | null;
+  material?: string;
+  notes?: string;
+  requested_for: string;
+  status: BookingStatus;
+  decline_reason?: string | null;
+  job_id?: string | null;
+  created_at: string;
+  updated_at: string;
+  decided_at?: string | null;
+}
+
+export interface BookingRequestsPage {
+  booking_requests: BookingRequest[];
+  next_cursor?: string;
+}
+
+export interface ApproveChanges {
+  scheduled_at?: string;
+  pickup_lat?: number;
+  pickup_lng?: number;
+  dropoff_lat?: number;
+  dropoff_lng?: number;
+}
+
+export const bookingsApi = {
+  list: (params: { status?: BookingStatus; cursor?: string; limit?: number } = {}) => {
+    const q = new URLSearchParams();
+    if (params.status) q.set('status', params.status);
+    if (params.cursor) q.set('cursor', params.cursor);
+    if (params.limit) q.set('limit', String(params.limit));
+    const qs = q.toString();
+    return dispatchApi.get<BookingRequestsPage>(`/booking-requests${qs ? `?${qs}` : ''}`);
+  },
+  approve: (id: string, changes: ApproveChanges = {}) =>
+    dispatchApi.post<{ booking_request: BookingRequest; job: Job }>(
+      `/booking-requests/${id}/approve`,
+      changes,
+    ),
+  decline: (id: string, reason: string) =>
+    dispatchApi.post<BookingRequest>(`/booking-requests/${id}/decline`, { reason }),
+};
+
 export const jobsApi = {
   list: (params: { status?: JobStatus; driver_id?: string; cursor?: string; limit?: number } = {}) => {
     const q = new URLSearchParams();
@@ -85,11 +195,18 @@ export const jobsApi = {
   get: (id: string) => dispatchApi.get<Job>(`/jobs/${id}`),
   create: (input: CreateJobInput) => dispatchApi.post<Job>('/jobs', input),
   assign: (id: string, driver_id: string) =>
-    dispatchApi.post<Job>(`/jobs/${id}/assign`, { driver_id }),
+    dispatchApi.post<AssignResult>(`/jobs/${id}/assign`, { driver_id }),
   accept: (id: string) => dispatchApi.post<Job>(`/jobs/${id}/accept`, {}),
   reject: (id: string) => dispatchApi.post<Job>(`/jobs/${id}/reject`, {}),
-  setStatus: (id: string, status: JobStatus) =>
-    dispatchApi.post<Job>(`/jobs/${id}/status`, { status }),
+  setStatus: (id: string, status: JobStatus, details: CancelDetails = {}) =>
+    dispatchApi.post<Job>(`/jobs/${id}/status`, { status, ...details }),
+  timeline: (id: string) =>
+    dispatchApi.get<{ events: TimelineEvent[] }>(`/jobs/${id}/timeline`),
+  reassign: (id: string, driver_id: string, reason: string) =>
+    dispatchApi.post<AssignResult>(`/jobs/${id}/reassign`, { driver_id, reason }),
+  suggestedDrivers: async (id: string) =>
+    listOf<SuggestedDriver>(await dispatchApi.get<unknown>(`/jobs/${id}/suggested-drivers`), 'items'),
+  detention: (id: string) => dispatchApi.get<Detention>(`/jobs/${id}/detention`),
 };
 
 export interface OnboardInput {
@@ -154,6 +271,8 @@ export const driversApi = {
     return dispatchApi.get<DriversPage>(`/drivers?${q.toString()}`);
   },
   get: (id: string) => dispatchApi.get<Driver>(`/drivers/${id}`),
+  setDuty: (id: string, on_duty: boolean) =>
+    dispatchApi.put<Driver>(`/drivers/${id}/duty`, { on_duty }),
   create: (input: { name: string }) => dispatchApi.post<Driver>('/drivers', input),
   // Provisions a Keycloak login + the linked driver record.
   onboard: (input: OnboardInput) =>

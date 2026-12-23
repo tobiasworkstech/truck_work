@@ -15,10 +15,11 @@ import (
 type Handler struct {
 	svc *Service
 	log *slog.Logger
+	eta *Estimator
 }
 
 func NewHandler(svc *Service, log *slog.Logger) *Handler {
-	return &Handler{svc: svc, log: log}
+	return &Handler{svc: svc, log: log, eta: NewEstimator("")}
 }
 
 // Register wires the tracking routes with per-route RBAC, mirroring the
@@ -44,6 +45,7 @@ func (h *Handler) Register(mux *http.ServeMux, mw func(http.Handler) http.Handle
 	}
 	mux.Handle("POST /tracking/ping", wrap([]string{"driver", "dispatcher", "admin"}, h.HandlePing))
 	mux.Handle("GET /tracking/history/{id}", wrap([]string{"admin", "dispatcher", "driver", "customer"}, h.HandleHistory))
+	mux.Handle("GET /tracking/eta/{id}", wrap([]string{"admin", "dispatcher", "driver", "customer"}, h.HandleETA))
 	mux.Handle("GET /tracking/live", wrap([]string{"admin", "dispatcher"}, h.HandleLive))
 	mux.Handle("POST /tracking/geofences", wrap([]string{"admin", "dispatcher"}, h.HandleCreateZone))
 	mux.Handle("GET /tracking/geofences", wrap([]string{"admin", "dispatcher"}, h.HandleListZones))
@@ -68,14 +70,25 @@ func roleGuard(roles []string, fn http.HandlerFunc) http.HandlerFunc {
 }
 
 type PingRequest struct {
-	JobID     string    `json:"job_id"`
-	DriverID  string    `json:"driver_id,omitempty"` // ignored when claims are present (server overrides)
-	Latitude  float64   `json:"latitude"`
-	Longitude float64   `json:"longitude"`
+	JobID    string `json:"job_id"`
+	DriverID string `json:"driver_id,omitempty"` // ignored when claims are present (server overrides)
+	// Pointers, so a missing position is not read as 0,0.
+	Latitude  *float64  `json:"latitude"`
+	Longitude *float64  `json:"longitude"`
 	Accuracy  float64   `json:"accuracy"`
 	Heading   float64   `json:"heading"`
 	Speed     float64   `json:"speed"`
 	PingedAt  time.Time `json:"pinged_at"`
+}
+
+// position returns the ping's coordinates, and whether both were sent and are
+// on the globe.
+func (r PingRequest) position() (lat, lng float64, ok bool) {
+	if r.Latitude == nil || r.Longitude == nil {
+		return 0, 0, false
+	}
+	lat, lng = *r.Latitude, *r.Longitude
+	return lat, lng, lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180
 }
 
 func (h *Handler) HandlePing(w http.ResponseWriter, r *http.Request) {
@@ -99,6 +112,12 @@ func (h *Handler) HandlePing(w http.ResponseWriter, r *http.Request) {
 	}
 	if driverID == "" {
 		http.Error(w, "missing driver_id (no auth claim and no body field)", http.StatusBadRequest)
+		return
+	}
+
+	lat, lng, ok := req.position()
+	if !ok {
+		http.Error(w, "missing or invalid latitude or longitude", http.StatusBadRequest)
 		return
 	}
 
@@ -141,8 +160,8 @@ func (h *Handler) HandlePing(w http.ResponseWriter, r *http.Request) {
 	loc := Location{
 		JobID:     req.JobID,
 		DriverID:  driverID,
-		Latitude:  req.Latitude,
-		Longitude: req.Longitude,
+		Latitude:  lat,
+		Longitude: lng,
 		Accuracy:  req.Accuracy,
 		Heading:   req.Heading,
 		Speed:     req.Speed,

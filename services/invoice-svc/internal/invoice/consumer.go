@@ -48,9 +48,35 @@ func (c *Consumer) Run(ctx context.Context) error {
 	}
 	c.log.Info("subscribed", "subject", events.SubjectJobCompleted, "durable", c.durable)
 
+	disputes, err := c.js.CreateOrUpdateConsumer(ctx, events.StreamTickets, jetstream.ConsumerConfig{
+		Durable:        "invoice-svc-disputes",
+		FilterSubjects: []string{events.SubjectTicketDisputed, events.SubjectDisputeResolved},
+		AckPolicy:      jetstream.AckExplicitPolicy,
+		DeliverPolicy:  jetstream.DeliverAllPolicy,
+		MaxAckPending:  64,
+		AckWait:        30 * time.Second,
+	})
+	if err != nil {
+		cc.Stop()
+		return fmt.Errorf("create consumer: %w", err)
+	}
+	cd, err := disputes.Consume(func(msg jetstream.Msg) {
+		if err := c.applyDisputeEvent(ctx, msg.Data()); err != nil {
+			c.log.Error("handle ticket dispute", "err", err)
+			_ = msg.Nak()
+			return
+		}
+		_ = msg.Ack()
+	})
+	if err != nil {
+		cc.Stop()
+		return fmt.Errorf("consume: %w", err)
+	}
+
 	go func() {
 		<-ctx.Done()
 		cc.Stop()
+		cd.Stop()
 	}()
 	return nil
 }
@@ -73,6 +99,9 @@ func (c *Consumer) handle(ctx context.Context, msg jetstream.Msg) error {
 	_, err := c.svc.CreateFromJob(ctx, ev.JobID, ev.CustomerID)
 	if err != nil {
 		return fmt.Errorf("create invoice from job %s: %w", ev.JobID, err)
+	}
+	if err := c.svc.SuggestDetention(ctx, ev.JobID, ev.DetentionMinutes, ev.DetentionCustomerCents); err != nil {
+		return err
 	}
 	c.log.DebugContext(ctx, "invoice drafted from completed job", "job_id", ev.JobID)
 	return nil

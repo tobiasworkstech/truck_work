@@ -12,13 +12,13 @@ import (
 // fakeKC stands in for a Keycloak server, recording the calls the client
 // makes and returning canned responses keyed by the scenario under test.
 type fakeKC struct {
-	mu          sync.Mutex
-	tokenCalls  int
-	tokenPath   string
-	tokenGrant  string
-	createBody  string
+	mu           sync.Mutex
+	tokenCalls   int
+	tokenPath    string
+	tokenGrant   string
+	createBody   string
 	roleAssigned bool
-	deleted     string
+	deleted      string
 
 	conflict    bool // make user-create return 409
 	roleMissing bool // make role lookup return 404
@@ -190,9 +190,9 @@ func TestServiceAccountUsesClientCredentials(t *testing.T) {
 
 func TestUserIDFromLocation(t *testing.T) {
 	cases := map[string]string{
-		"http://kc/admin/realms/truckwork/users/9f8e": "9f8e",
+		"http://kc/admin/realms/truckwork/users/9f8e":  "9f8e",
 		"http://kc/admin/realms/truckwork/users/9f8e/": "9f8e",
-		"": "",
+		"":           "",
 		"no-slashes": "",
 	}
 	for loc, want := range cases {

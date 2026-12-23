@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -8,10 +7,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:truck_work_core/truck_work_core.dart';
 
+import '../widgets/arrival_line.dart';
+import '../widgets/job_timeline.dart';
 import '../widgets/map_attribution.dart';
+import '../widgets/ticket_review.dart';
 
-final _jobProvider = FutureProvider.autoDispose.family<Job, String>((ref, id) {
-  return ref.watch(dispatchApiProvider).getJob(id);
+/// Polled so the header follows the timeline below it.
+final _jobProvider = StreamProvider.autoDispose.family<Job, String>((ref, id) {
+  final api = ref.watch(dispatchApiProvider);
+  return pollStream<Job>(ref, () => api.getJob(id),
+      every: const Duration(seconds: 8));
 });
 
 final _historyProvider =
@@ -20,34 +25,35 @@ final _historyProvider =
 });
 
 /// Stream that re-fires the history every 10s while the consumer is alive.
-final _liveHistoryProvider = StreamProvider.autoDispose.family<List<TrackingLocation>, String>(
-  (ref, jobId) async* {
-    final api = ref.watch(trackingApiProvider);
-    while (true) {
-      try {
-        yield await api.history(jobId);
-      } catch (_) {
-        yield const <TrackingLocation>[];
-      }
-      await Future<void>.delayed(const Duration(seconds: 10));
+final _liveHistoryProvider = StreamProvider.autoDispose
+    .family<List<TrackingLocation>, String>((ref, jobId) {
+  final api = ref.watch(trackingApiProvider);
+  return pollStream<List<TrackingLocation>>(ref, () async {
+    try {
+      return await api.history(jobId);
+    } catch (_) {
+      return const <TrackingLocation>[];
     }
-  },
-);
+  }, every: const Duration(seconds: 10));
+});
 
 /// Polls every 8s so the customer sees fresh photo + distance state as the
 /// driver progresses. Auto-cancels when the screen is dismissed.
 final _ticketProvider =
-    StreamProvider.autoDispose.family<Ticket?, String>((ref, jobId) async* {
-  final auth = ref.watch(authControllerProvider);
+    StreamProvider.autoDispose.family<Ticket?, String>((ref, jobId) {
+  // Not the whole state: a token refresh must not reload the screen.
+  final subject =
+      ref.watch(authControllerProvider.select((a) => a.subject));
   final api = ref.watch(ticketApiProvider);
-  while (true) {
+  Ticket? last;
+  return pollStream<Ticket?>(ref, () async {
     try {
-      yield await api.findForJob(jobId, customerId: auth.subject);
+      return last = await api.findForJob(jobId, customerId: subject);
     } catch (_) {
-      yield null;
+      // Without signal the ticket stays on screen.
+      return last;
     }
-    await Future<void>.delayed(const Duration(seconds: 8));
-  }
+  }, every: const Duration(seconds: 8));
 });
 
 class CustomerJobDetailScreen extends ConsumerWidget {
@@ -70,6 +76,7 @@ class CustomerJobDetailScreen extends ConsumerWidget {
             onPressed: () {
               ref.invalidate(_jobProvider(jobId));
               ref.invalidate(_historyProvider(jobId));
+              ref.invalidate(jobTimelineProvider(jobId));
             },
           ),
         ],
@@ -85,6 +92,7 @@ class CustomerJobDetailScreen extends ConsumerWidget {
             pings: pings,
             ticket: ticket,
             authToken: authToken,
+            onReviewed: () => ref.invalidate(_ticketProvider(jobId)),
           );
         },
       ),
@@ -96,9 +104,11 @@ class _Body extends StatelessWidget {
   const _Body({
     required this.job,
     required this.pings,
+    required this.onReviewed,
     this.ticket,
     this.authToken,
   });
+  final VoidCallback onReviewed;
   final Job job;
   final List<TrackingLocation> pings;
   final Ticket? ticket;
@@ -126,58 +136,81 @@ class _Body extends StatelessWidget {
 
     final center = _pickCenter(job, pings);
 
-    return Column(
+    final header = _StatusHeader(
+      job: job,
+      lastPing: pings.isEmpty ? null : pings.last,
+    );
+    final map = FlutterMap(
+      options: MapOptions(initialCenter: center, initialZoom: 12),
       children: [
-        _StatusHeader(
-          job: job,
-          lastPing: pings.isEmpty ? null : pings.last,
+        TileLayer(
+          // OpenStreetMap's standard tiles need no key but are for
+          // light use only: https://operations.osmfoundation.org/policies/tiles/
+          urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+          userAgentPackageName: 'com.tobiasworkstech.truck_work_customer',
+          maxZoom: 19,
         ),
-        SizedBox(
-          height: 280,
-          child: FlutterMap(
-            options: MapOptions(initialCenter: center, initialZoom: 12),
-            children: [
-              TileLayer(
-                // OpenStreetMap's standard tiles need no key but are for
-                // light use only: https://operations.osmfoundation.org/policies/tiles/
-                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                userAgentPackageName: 'com.tobiasworkstech.truck_work_customer',
-                maxZoom: 19,
-              ),
-              if (polylinePoints.length > 1)
-                PolylineLayer(polylines: [
-                  Polyline(
-                    points: polylinePoints,
-                    strokeWidth: 4,
-                    color: theme.colorScheme.primary.withValues(alpha: 0.7),
-                  ),
-                ]),
-              MarkerLayer(markers: markers),
-              const MapAttribution(),
-            ],
-          ),
-        ),
-        if (ticket != null)
-          Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
-              child: _TicketPanel(ticket: ticket!, authToken: authToken),
+        if (polylinePoints.length > 1)
+          PolylineLayer(polylines: [
+            Polyline(
+              points: polylinePoints,
+              strokeWidth: 4,
+              color: theme.colorScheme.primary.withValues(alpha: 0.7),
             ),
-          )
-        else
-          Expanded(
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Text(
-                  'No ticket yet — the driver hasn\'t started this trip.',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.bodySmall,
-                ),
-              ),
-            ),
+          ]),
+        MarkerLayer(markers: markers),
+        const MapAttribution(),
+      ],
+    );
+    final details = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        JobTimeline(jobId: job.id),
+        if (ticket != null) ...[
+          _TicketPanel(ticket: ticket!, authToken: authToken),
+          if (ticket!.status == TicketStatus.completed)
+            TicketReview(ticket: ticket!, onChanged: onReviewed),
+        ] else
+          Text(
+            'No ticket yet — the driver hasn\'t started this trip.',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall,
           ),
       ],
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // On a small screen or with large text the header and map leave no
+        // room below them, so the whole page scrolls instead.
+        final roomy =
+            constraints.maxHeight >= 700 &&
+            MediaQuery.textScalerOf(context).scale(10) <= 13;
+        if (!roomy) {
+          return SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                header,
+                SizedBox(height: 200, child: map),
+                Padding(padding: const EdgeInsets.all(16), child: details),
+              ],
+            ),
+          );
+        }
+        return Column(
+          children: [
+            header,
+            SizedBox(height: 280, child: map),
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: details,
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -219,12 +252,13 @@ class _TicketPanel extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
+        Wrap(
+          spacing: 12,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Text('Trip ticket', style: theme.textTheme.titleMedium),
-            const SizedBox(width: 12),
             StatusBadge.ticket(ticket.status),
-            const Spacer(),
             if (completed && ticket.completedAt != null)
               Text(
                 'Completed ${_relTimeShort(ticket.completedAt!.toLocal())}',
@@ -240,7 +274,8 @@ class _TicketPanel extends StatelessWidget {
               color: theme.colorScheme.surfaceContainerHighest,
               borderRadius: BorderRadius.circular(8),
             ),
-            child: Row(
+            child: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 if (miles != null) ...[
                   Icon(Icons.straighten, size: 18, color: theme.colorScheme.primary),
@@ -299,32 +334,25 @@ class _TicketPanel extends StatelessWidget {
   }
 }
 
-class _CustomerAuthedNetworkImage extends StatefulWidget {
-  const _CustomerAuthedNetworkImage({required this.url, required this.bearer});
+class _CustomerAuthedNetworkImage extends ConsumerStatefulWidget {
+  const _CustomerAuthedNetworkImage({
+    required this.url,
+    required this.bearer,
+  });
   final String url;
   final String? bearer;
 
   @override
-  State<_CustomerAuthedNetworkImage> createState() => _CustomerAuthedNetworkImageState();
+  ConsumerState<_CustomerAuthedNetworkImage> createState() => _CustomerAuthedNetworkImageState();
 }
 
-class _CustomerAuthedNetworkImageState extends State<_CustomerAuthedNetworkImage> {
-  late final Future<List<int>> _bytes = _load();
-
-  Future<List<int>> _load() async {
-    final client = HttpClient();
-    final uri = Uri.parse(widget.url);
-    final req = await client.getUrl(uri);
-    if (widget.bearer != null && widget.bearer!.isNotEmpty) {
-      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer ${widget.bearer}');
-    }
-    final res = await req.close();
-    final out = <int>[];
-    await for (final chunk in res) {
-      out.addAll(chunk);
-    }
-    return out;
-  }
+class _CustomerAuthedNetworkImageState extends ConsumerState<_CustomerAuthedNetworkImage> {
+  late final Future<List<int>> _bytes = fetchPhoto(
+    widget.url,
+    serviceBase: ref.read(apiEnvProvider).ticketUrl,
+    bearer: widget.bearer,
+    refresh: ref.read(authControllerProvider.notifier).refreshAfterUnauthorized,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -346,7 +374,7 @@ class _CustomerAuthedNetworkImageState extends State<_CustomerAuthedNetworkImage
   }
 }
 
-class _StatusHeader extends StatelessWidget {
+class _StatusHeader extends ConsumerWidget {
   const _StatusHeader({
     required this.job,
     required this.lastPing,
@@ -355,11 +383,20 @@ class _StatusHeader extends StatelessWidget {
   final TrackingLocation? lastPing;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final pinged = lastPing == null
-        ? 'Not yet — waiting for driver to start'
-        : 'Last update ${_relTime(lastPing!.pingedAt.toLocal())} ago';
+    // Watching only while en route is what stops the polling otherwise.
+    final arrival = isEnRoute(job.status)
+        ? ref.watch(etaProvider(job.id)).valueOrNull?.line(DateTime.now())
+        : null;
+    // A finished job has nothing left to wait for. The wording also holds
+    // while the history is loading or could not be read.
+    final finished = job.status == JobStatus.completed || job.status == JobStatus.cancelled;
+    final pinged = lastPing != null
+        ? 'Last update ${_relTime(lastPing!.pingedAt.toLocal())} ago'
+        : finished
+            ? 'No location to show'
+            : 'Not yet — waiting for driver to start';
 
     final accent = _statusAccent(theme, job.status);
 
@@ -373,10 +410,13 @@ class _StatusHeader extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 4,
             children: [
               StatusBadge.job(job.status),
-              const Spacer(),
               if (job.scheduledAt != null)
                 Text(
                   _fmtSchedule(job.scheduledAt!),
@@ -403,18 +443,23 @@ class _StatusHeader extends StatelessWidget {
             _personRow(theme, Icons.local_shipping_outlined, 'Driver', job.driverLabel),
           ],
           const SizedBox(height: 10),
+          // The arrival estimate takes the place of the last-update line.
           Row(children: [
             Icon(
-              lastPing == null ? Icons.gps_off : Icons.gps_fixed,
+              arrival != null
+                  ? Icons.schedule
+                  : lastPing == null
+                      ? Icons.gps_off
+                      : Icons.gps_fixed,
               size: 14,
-              color: lastPing == null
+              color: arrival == null && lastPing == null
                   ? theme.colorScheme.onSurfaceVariant
                   : theme.colorScheme.primary,
             ),
             const SizedBox(width: 6),
             Expanded(
               child: Text(
-                pinged,
+                arrival ?? pinged,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),

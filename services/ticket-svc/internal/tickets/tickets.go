@@ -34,8 +34,9 @@ func (s Status) Valid() bool {
 }
 
 var (
-	ErrNotFound      = errors.New("ticket not found")
-	ErrAlreadyExists = errors.New("ticket already exists for job")
+	ErrNotFound         = errors.New("ticket not found")
+	ErrAlreadyExists    = errors.New("ticket already exists for job")
+	ErrAlreadyCompleted = errors.New("ticket is already completed")
 )
 
 type Ticket struct {
@@ -54,14 +55,26 @@ type Ticket struct {
 	CreatedAt            time.Time  `json:"created_at"`
 	UpdatedAt            time.Time  `json:"updated_at"`
 	CompletedAt          *time.Time `json:"completed_at,omitempty"`
+	// The customer's review. What was written is for them and staff only.
+	ReviewStatus    string     `json:"review_status"`
+	DisputedAt      *time.Time `json:"disputed_at,omitempty"`
+	DisputeReason   string     `json:"dispute_reason,omitempty"`
+	ResolvedNote    string     `json:"resolved_note,omitempty"`
+	ResolvedOutcome string     `json:"resolved_outcome,omitempty"`
+	ResolvedAt      *time.Time `json:"resolved_at,omitempty"`
+	// DriverReleased: the job was taken from DriverID, who has lost access.
+	DriverReleased bool `json:"-"`
 }
 
 type ListFilter struct {
-	Status     Status
-	DriverID   *uuid.UUID
-	CustomerID *uuid.UUID
-	Limit      int
-	Cursor     cursor.Cursor
+	Status       Status
+	ReviewStatus string
+	DriverID     *uuid.UUID
+	CustomerID   *uuid.UUID
+	Limit        int
+	Cursor       cursor.Cursor
+	// JobID narrows the list to one job, within the caller's own scope.
+	JobID *uuid.UUID
 }
 
 type Page struct {
@@ -79,14 +92,17 @@ func NewRepo(pool *pgxpool.Pool) *Repo {
 
 const ticketCols = `id, job_id, driver_id, customer_id, status, notes, photo_keys,
 	route_distance_meters, route_duration_seconds, route_source, route_profile, route_computed_at,
-	created_at, updated_at, completed_at`
+	created_at, updated_at, completed_at, driver_released,
+	review_status, disputed_at, COALESCE(dispute_reason, ''), COALESCE(resolved_note, ''),
+	COALESCE(resolved_outcome, ''), resolved_at`
 
 func scanTicket(row pgx.Row) (Ticket, error) {
 	var t Ticket
 	err := row.Scan(
 		&t.ID, &t.JobID, &t.DriverID, &t.CustomerID, &t.Status, &t.Notes, &t.PhotoKeys,
 		&t.RouteDistanceMeters, &t.RouteDurationSeconds, &t.RouteSource, &t.RouteProfile, &t.RouteComputedAt,
-		&t.CreatedAt, &t.UpdatedAt, &t.CompletedAt,
+		&t.CreatedAt, &t.UpdatedAt, &t.CompletedAt, &t.DriverReleased,
+		&t.ReviewStatus, &t.DisputedAt, &t.DisputeReason, &t.ResolvedNote, &t.ResolvedOutcome, &t.ResolvedAt,
 	)
 	return t, err
 }
@@ -187,17 +203,19 @@ func (r *Repo) List(ctx context.Context, f ListFilter) (Page, error) {
 		SELECT `+ticketCols+`
 		FROM tickets
 		WHERE ($1 = '' OR status = $1)
-		  AND ($2::uuid IS NULL OR driver_id = $2)
+		  AND ($2::uuid IS NULL OR (driver_id = $2 AND NOT driver_released))
 		  AND ($3::uuid IS NULL OR customer_id = $3)
 		  AND ($4::timestamptz IS NULL
 		       OR created_at < $4::timestamptz
 		       OR (created_at = $4::timestamptz AND id < $5::uuid))
+		  AND ($7 = '' OR review_status = $7)
+		  AND ($8::uuid IS NULL OR job_id = $8)
 		ORDER BY created_at DESC, id DESC
 		LIMIT $6
 	`,
 		string(f.Status), f.DriverID, f.CustomerID,
 		nullableCursorTime(f.Cursor), nullableCursorID(f.Cursor),
-		limit+1,
+		limit+1, f.ReviewStatus, f.JobID,
 	)
 	if err != nil {
 		return Page{}, fmt.Errorf("list tickets: %w", err)
@@ -238,7 +256,13 @@ func nullableCursorID(c cursor.Cursor) any {
 }
 
 func (r *Repo) AppendPhoto(ctx context.Context, id uuid.UUID, key string) (Ticket, error) {
-	t, err := scanTicket(r.pool.QueryRow(ctx, `
+	return appendPhoto(ctx, r.pool, id, key)
+}
+
+func appendPhoto(ctx context.Context, db interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, id uuid.UUID, key string) (Ticket, error) {
+	t, err := scanTicket(db.QueryRow(ctx, `
 		UPDATE tickets
 		SET photo_keys = array_append(photo_keys, $2),
 		    status = CASE WHEN status = 'pending' THEN 'in_progress' ELSE status END,
@@ -252,6 +276,35 @@ func (r *Repo) AppendPhoto(ctx context.Context, id uuid.UUID, key string) (Ticke
 		return Ticket{}, fmt.Errorf("append photo: %w", err)
 	}
 	return t, nil
+}
+
+// PhotoUpload returns the object stored under an Idempotency-Key, or "" when
+// the key has not appended a photo to this ticket.
+func (r *Repo) PhotoUpload(ctx context.Context, ticketID, key uuid.UUID) (string, error) {
+	var object string
+	err := r.pool.QueryRow(ctx,
+		`SELECT object_key FROM ticket_photo_uploads WHERE ticket_id = $1 AND key = $2`,
+		ticketID, key).Scan(&object)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("select photo upload: %w", err)
+	}
+	return object, nil
+}
+
+// claimPhotoUploadTx records the key. false means it is already taken. A
+// concurrent claim of the same key waits here until the first one commits.
+func (r *Repo) claimPhotoUploadTx(ctx context.Context, tx pgx.Tx, ticketID, key uuid.UUID, object string) (bool, error) {
+	tag, err := tx.Exec(ctx, `
+		INSERT INTO ticket_photo_uploads (ticket_id, key, object_key) VALUES ($1, $2, $3)
+		ON CONFLICT (ticket_id, key) DO NOTHING
+	`, ticketID, key, object)
+	if err != nil {
+		return false, fmt.Errorf("record photo upload: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 // UpdateNotes overwrites the notes column on a ticket without touching
@@ -285,9 +338,16 @@ func (r *Repo) CompleteTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, notes st
 		    notes = COALESCE(NULLIF($2, ''), notes),
 		    completed_at = now(),
 		    updated_at = now()
-		WHERE id = $1
+		WHERE id = $1 AND status <> 'completed'
 		RETURNING `+ticketCols, id, notes))
 	if errors.Is(err, pgx.ErrNoRows) {
+		var exists bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tickets WHERE id = $1)`, id).Scan(&exists); err != nil {
+			return Ticket{}, fmt.Errorf("complete ticket: %w", err)
+		}
+		if exists {
+			return Ticket{}, ErrAlreadyCompleted
+		}
 		return Ticket{}, ErrNotFound
 	}
 	if err != nil {
@@ -344,17 +404,30 @@ func (s *Service) EstimateRouteForAssignedJob(
 	return s.routing.EstimateForAssignedJob(ctx, driverID, pickup, dropoff)
 }
 
-func (s *Service) EnsureForAssignedJob(ctx context.Context, jobID, driverID uuid.UUID, customerID *uuid.UUID, route *RouteEstimate) (Ticket, bool, error) {
+// EnsureForAssignedJob gives the job its one ticket and hands it to the driver
+// who accepted. seq orders this against other assignments of the job, so a late
+// or redelivered event cannot give it back to an earlier driver.
+func (s *Service) EnsureForAssignedJob(ctx context.Context, jobID, driverID uuid.UUID, customerID *uuid.UUID, route *RouteEstimate, seq int64) (Ticket, bool, error) {
 	var t Ticket
 	exists := false
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
-		var err error
-		t, err = s.repo.CreateForJobTx(ctx, tx, jobID, driverID, customerID, route)
+		current, err := s.repo.applyAssignmentTx(ctx, tx, jobID, &driverID, seq)
+		if err != nil {
+			return err
+		}
+		owner := driverID
+		if current != nil {
+			owner = *current
+		}
+		t, err = s.repo.CreateForJobTx(ctx, tx, jobID, owner, customerID, route)
 		if errors.Is(err, ErrAlreadyExists) {
 			exists = true
-			return nil
+			return s.repo.syncTicketTx(ctx, tx, jobID)
 		}
 		if err != nil {
+			return err
+		}
+		if err := s.repo.syncTicketTx(ctx, tx, jobID); err != nil {
 			return err
 		}
 		return s.pub.PublishWithTx(ctx, tx, events.SubjectTicketCreated, events.TicketCreated{
@@ -374,6 +447,39 @@ func (s *Service) EnsureForAssignedJob(ctx context.Context, jobID, driverID uuid
 
 func (s *Service) AppendPhoto(ctx context.Context, id uuid.UUID, key string) (Ticket, error) {
 	return s.repo.AppendPhoto(ctx, id, key)
+}
+
+// PhotoUpload returns the object a key already stored, or "".
+func (s *Service) PhotoUpload(ctx context.Context, ticketID, key uuid.UUID) (string, error) {
+	return s.repo.PhotoUpload(ctx, ticketID, key)
+}
+
+// AppendPhotoOnce appends object unless key already appended one. It returns
+// the object the key stands for, which differs from object on a repeat.
+func (s *Service) AppendPhotoOnce(ctx context.Context, id, key uuid.UUID, object string) (Ticket, string, error) {
+	var t Ticket
+	first := false
+	err := s.withTx(ctx, func(tx pgx.Tx) error {
+		var err error
+		first, err = s.repo.claimPhotoUploadTx(ctx, tx, id, key, object)
+		if err != nil || !first {
+			return err
+		}
+		t, err = appendPhoto(ctx, tx, id, object)
+		return err
+	})
+	if err != nil {
+		return Ticket{}, "", err
+	}
+	if first {
+		return t, object, nil
+	}
+	stored, err := s.repo.PhotoUpload(ctx, id, key)
+	if err != nil {
+		return Ticket{}, "", err
+	}
+	t, err = s.repo.Get(ctx, id)
+	return t, stored, err
 }
 
 func (s *Service) UpdateNotes(ctx context.Context, id uuid.UUID, notes string) (Ticket, error) {

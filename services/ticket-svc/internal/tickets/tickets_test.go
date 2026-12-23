@@ -1,8 +1,11 @@
 package tickets
 
 import (
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 func TestStatusValid(t *testing.T) {
@@ -59,5 +62,17 @@ func TestRouteAccessorsExtractValues(t *testing.T) {
 	}
 	if ts := routeComputedAt(re); ts == nil || !ts.Equal(now) {
 		t.Errorf("routeComputedAt = %v, want %v", ts, now)
+	}
+}
+
+func TestPhotoURLsAreRelative(t *testing.T) {
+	id := uuid.MustParse("11111111-2222-3333-4444-555555555555")
+	got := photoURLs(Ticket{ID: id, PhotoKeys: []string{"a", "b"}})
+	want := []string{
+		"/api/tickets/tickets/11111111-2222-3333-4444-555555555555/photos/0",
+		"/api/tickets/tickets/11111111-2222-3333-4444-555555555555/photos/1",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("photoURLs = %v, want %v", got, want)
 	}
 }

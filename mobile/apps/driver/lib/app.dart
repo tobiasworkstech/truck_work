@@ -8,6 +8,7 @@ import 'screens/jobs_list_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/payouts_screen.dart';
 import 'screens/ticket_capture_screen.dart';
+import 'screens/vehicle_check_screen.dart';
 
 final _routerProvider = Provider<GoRouter>((ref) {
   return GoRouter(
@@ -81,11 +82,42 @@ class _Shell extends ConsumerWidget {
   }
 }
 
-class DriverApp extends ConsumerWidget {
+class DriverApp extends ConsumerStatefulWidget {
   const DriverApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<DriverApp> createState() => _DriverAppState();
+}
+
+class _DriverAppState extends ConsumerState<DriverApp> {
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    // Signal is often back by the time the driver reopens the app.
+    _lifecycle = AppLifecycleListener(
+      onResume: () {
+        ref.read(tripQueueProvider.notifier).retryNow();
+        ref.read(tripTrackingProvider).resumed();
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Created at start so actions left by the last run are sent.
+    ref.watch(tripQueueProvider.notifier);
+    // Location sharing follows the signed-in driver's trip, not a screen.
+    ref.watch(tripTrackingProvider);
+    // Known before the driver is out of signal in the yard.
+    ref.watch(truckPrefetchProvider);
     final router = ref.watch(_routerProvider);
     return MaterialApp.router(
       title: 'Truck Work Driver',

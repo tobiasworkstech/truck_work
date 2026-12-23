@@ -10,4 +10,6 @@ use (
 	./services/ticket-svc
 	./services/tracking-svc
 	./services/truck-svc
+	./tools/bank-sim
+	./tools/sim
 )

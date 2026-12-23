@@ -16,6 +16,10 @@ type Config struct {
 	OIDCIssuer      string
 	OIDCClient      string
 
+	// OSRMBaseURL is the routing service for arrival estimates; empty (the
+	// default) estimates from the straight-line distance.
+	OSRMBaseURL string
+
 	ConfigPath string
 }
 
@@ -29,6 +33,7 @@ func Load() Config {
 		DevLoginEnabled: boolEnvOr("DEV_LOGIN_ENABLED", f.Auth.DevLogin.Enabled),
 		OIDCIssuer:      envOr("OIDC_ISSUER", f.Auth.OIDC.Issuer),
 		OIDCClient:      envOr("OIDC_CLIENT_ID", f.Auth.OIDC.ClientID),
+		OSRMBaseURL:     os.Getenv("OSRM_BASE_URL"),
 		ConfigPath:      f.Path,
 	}
 }

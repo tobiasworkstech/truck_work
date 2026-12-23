@@ -34,6 +34,9 @@ func (f *fakeRepo) Get(ctx context.Context, id uuid.UUID) (Driver, error) {
 }
 func (f *fakeRepo) List(ctx context.Context) ([]Driver, error)               { return nil, nil }
 func (f *fakeRepo) ListPage(ctx context.Context, _ ListFilter) (Page, error) { return Page{}, nil }
+func (f *fakeRepo) SetDuty(context.Context, uuid.UUID, bool) (Driver, error) {
+	return Driver{}, nil
+}
 
 // fakeIDP records provisioning + compensation, returning a fixed sub.
 type fakeIDP struct {

@@ -24,6 +24,10 @@ jobs:
         run: make vet
       - name: go test (unit)
         run: make test-go
+      - name: go test -race (SIMULATED bank)
+        run: cd tools/bank-sim && go test -race ./...
+      - name: go test -race (role simulator)
+        run: cd tools/sim && go test -race ./...
 
   go-integration:
     name: Go (integration, Postgres + PostGIS)
@@ -91,3 +95,50 @@ jobs:
         run: |
           flutter pub get
           flutter test
+      - name: flutter test (driver app)
+        working-directory: mobile/apps/driver
+        run: |
+          flutter pub get
+          flutter test
+
+  # The role simulator against its own throwaway stack. It needs no secrets.
+  sim:
+    name: Simulator (${{ matrix.scenario }}, payments ${{ matrix.payments }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        payments: [none, sim]
+        scenario: [steady]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+          cache-dependency-path: '**/go.sum'
+      - name: start the throwaway stack
+        run: make sim-up PAYMENTS=${{ matrix.payments }}
+        timeout-minutes: 20
+      - name: run the simulator
+        run: |
+          go build -C tools/sim -o ../../bin/sim .
+          ./bin/sim -jobs 20 -seed 1 -scenario ${{ matrix.scenario }} \
+            -payments ${{ matrix.payments }} -timeout 8m -report sim-report.json 2>&1 | tee sim.log
+        shell: bash   # pipefail, so tee does not hide a failure
+        timeout-minutes: 10
+      - name: collect logs
+        if: failure()
+        run: docker compose --env-file /dev/null -p truck_work_sim -f docker-compose.sim.yml logs --no-color > stack.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sim-${{ matrix.scenario }}-${{ matrix.payments }}
+          path: |
+            sim.log
+            sim-report.json
+            stack.log
+          if-no-files-found: ignore
+      - name: remove the stack
+        if: always()
+        run: make sim-down

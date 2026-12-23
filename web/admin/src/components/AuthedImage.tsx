@@ -1,18 +1,19 @@
 import { useEffect, useState } from 'react';
 import { gatewayUrl } from '../env';
 import { tokenStore } from '../auth/token';
+import { photoUrl } from '../util/photoUrl';
 
 interface Props {
   /**
-   * Fully-qualified ticket-svc URL (e.g. `http://localhost:8082/tickets/.../photos/0`).
-   * Rewritten to go through the gateway so the cookie session (or bearer
+   * ticket-svc photo URL, absolute or relative (see util/photoUrl). Rewritten to go through the gateway so the cookie session (or bearer
    * fallback) authenticates the request and CORS stays clean.
    */
   url: string;
   alt: string;
   className?: string;
   style?: React.CSSProperties;
-  onClick?: () => void;
+  /** Receives the gateway URL the image was loaded from. */
+  onClick?: (resolvedUrl: string) => void;
 }
 
 /**
@@ -22,8 +23,7 @@ interface Props {
  * that into a plain <img>. Revokes the URL on unmount to avoid leaking
  * memory.
  *
- * Direct `http://localhost:8082/tickets/...` URLs get rewritten to the
- * gateway-prefixed path so the same auth path applies everywhere.
+ * Every URL form is resolved to the gateway path so the same auth path applies.
  */
 export function AuthedImage({ url, alt, className, style, onClick }: Props) {
   const [src, setSrc] = useState<string | null>(null);
@@ -32,14 +32,10 @@ export function AuthedImage({ url, alt, className, style, onClick }: Props) {
   useEffect(() => {
     let revoke: string | null = null;
     let cancelled = false;
-    const viaGateway = url.replace(
-      /^https?:\/\/[^/]+\/tickets\//,
-      `${gatewayUrl}/api/tickets/tickets/`,
-    );
     const token = tokenStore.get();
     const headers: Record<string, string> = {};
     if (token) headers.Authorization = `Bearer ${token.replace(/\s+/g, '')}`;
-    fetch(viaGateway, { headers, credentials: 'include' })
+    fetch(photoUrl(url, gatewayUrl), { headers, credentials: 'include' })
       .then(async (r) => {
         if (!r.ok) throw new Error(`${r.status}`);
         const blob = await r.blob();
@@ -86,5 +82,13 @@ export function AuthedImage({ url, alt, className, style, onClick }: Props) {
       />
     );
   }
-  return <img src={src} alt={alt} className={className} style={style} onClick={onClick} />;
+  return (
+    <img
+      src={src}
+      alt={alt}
+      className={className}
+      style={style}
+      onClick={onClick && (() => onClick(photoUrl(url, gatewayUrl)))}
+    />
+  );
 }

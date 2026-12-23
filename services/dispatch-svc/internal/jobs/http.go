@@ -3,9 +3,12 @@ package jobs
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -33,10 +36,14 @@ func (h *Handler) Register(mux *http.ServeMux, mw func(http.Handler) http.Handle
 	mux.Handle("GET /jobs", wrap([]string{"dispatcher", "admin", "driver", "customer"}, h.list))
 	mux.Handle("POST /jobs", wrap([]string{"dispatcher", "admin"}, h.create))
 	mux.Handle("GET /jobs/{id}", wrap([]string{"dispatcher", "admin", "driver", "customer"}, h.get))
+	mux.Handle("GET /jobs/{id}/timeline", wrap([]string{"dispatcher", "admin", "driver", "customer"}, h.timeline))
 	mux.Handle("POST /jobs/{id}/assign", wrap([]string{"dispatcher", "admin"}, h.assign))
 	mux.Handle("POST /jobs/{id}/accept", wrap([]string{"driver", "dispatcher", "admin"}, h.accept))
 	mux.Handle("POST /jobs/{id}/reject", wrap([]string{"driver", "dispatcher", "admin"}, h.reject))
 	mux.Handle("POST /jobs/{id}/status", wrap([]string{"dispatcher", "admin", "driver"}, h.status))
+	mux.Handle("POST /jobs/{id}/reassign", wrap([]string{"dispatcher", "admin"}, h.reassign))
+	mux.Handle("GET /jobs/{id}/detention", wrap([]string{"dispatcher", "admin"}, h.detention))
+	mux.Handle("GET /jobs/{id}/suggested-drivers", wrap([]string{"dispatcher", "admin"}, h.suggestedDrivers))
 }
 
 func roleGuard(roles []string, fn http.HandlerFunc) http.HandlerFunc {
@@ -141,6 +148,17 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	if customerView(c) {
+		for i := range page.Jobs {
+			page.Jobs[i].hideFromCustomer()
+		}
+	} else {
+		jobs := make([]*Job, len(page.Jobs))
+		for i := range page.Jobs {
+			jobs[i] = &page.Jobs[i]
+		}
+		h.unread(r, c, jobs...)
+	}
 	resp := map[string]any{"jobs": page.Jobs}
 	if next := cursor.Encode(page.Next); next != "" {
 		resp["next_cursor"] = next
@@ -149,20 +167,62 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
+	j, c, ok := h.readable(w, r)
+	if !ok {
+		return
+	}
+	if customerView(c) {
+		j.hideFromCustomer()
+	} else {
+		h.unread(r, c, &j)
+	}
+	writeJSON(w, http.StatusOK, j)
+}
+
+// unread counts the messages waiting for a member of staff or a driver. A
+// failed count leaves it off.
+func (h *Handler) unread(r *http.Request, c *auth.Claims, jobs ...*Job) {
+	reader, driverSide := "", false
+	if c != nil {
+		reader = c.Subject
+		driverSide = !auth.HasRole(c, "dispatcher") && !auth.HasRole(c, "admin")
+	}
+	if err := h.svc.Unread(r.Context(), jobs, reader, driverSide); err != nil {
+		h.log.ErrorContext(r.Context(), "count unread messages", "err", err)
+	}
+}
+
+func (h *Handler) timeline(w http.ResponseWriter, r *http.Request) {
+	j, c, ok := h.readable(w, r)
+	if !ok {
+		return
+	}
+	evs, err := h.svc.Timeline(r.Context(), j.ID)
+	if err != nil {
+		h.log.ErrorContext(r.Context(), "job timeline", "err", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"events": visibleTimeline(evs, c)})
+}
+
+// readable loads the job named in the path if the caller may read it. A job
+// that belongs to someone else reads as missing.
+func (h *Handler) readable(w http.ResponseWriter, r *http.Request) (Job, *auth.Claims, bool) {
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		http.Error(w, "invalid id", http.StatusBadRequest)
-		return
+		return Job{}, nil, false
 	}
 	j, err := h.svc.Get(r.Context(), id)
 	if errors.Is(err, ErrNotFound) {
 		http.Error(w, "not found", http.StatusNotFound)
-		return
+		return Job{}, nil, false
 	}
 	if err != nil {
 		h.log.ErrorContext(r.Context(), "get job", "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
+		return Job{}, nil, false
 	}
 	c, _ := auth.ClaimsFromContext(r.Context())
 	if c != nil {
@@ -170,17 +230,21 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		if !isStaff && auth.HasRole(c, "driver") {
 			if j.DriverID == nil || j.DriverID.String() != c.Subject {
 				http.Error(w, "not found", http.StatusNotFound)
-				return
+				return Job{}, nil, false
 			}
 		}
-		if !isStaff && auth.HasRole(c, "customer") && !auth.HasRole(c, "driver") {
-			if j.CustomerID.String() != c.Subject {
-				http.Error(w, "not found", http.StatusNotFound)
-				return
-			}
+		if customerView(c) && j.CustomerID.String() != c.Subject {
+			http.Error(w, "not found", http.StatusNotFound)
+			return Job{}, nil, false
 		}
 	}
-	writeJSON(w, http.StatusOK, j)
+	return j, c, true
+}
+
+// customerView reports whether the caller is only a customer.
+func customerView(c *auth.Claims) bool {
+	return c != nil && auth.HasRole(c, "customer") && !auth.HasRole(c, "driver") &&
+		!auth.HasRole(c, "dispatcher") && !auth.HasRole(c, "admin")
 }
 
 func (h *Handler) assign(w http.ResponseWriter, r *http.Request) {
@@ -197,6 +261,10 @@ func (h *Handler) assign(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	j, err := h.svc.Assign(r.Context(), id, body.DriverID)
+	if errors.Is(err, ErrUnknownDriver) {
+		http.Error(w, "unknown driver", http.StatusBadRequest)
+		return
+	}
 	if errors.Is(err, ErrNotFound) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
@@ -231,11 +299,27 @@ func (h *Handler) offerDecision(w http.ResponseWriter, r *http.Request, accept b
 	if !ok {
 		return
 	}
+	var why Why
+	if !accept {
+		// The body is optional.
+		if err := json.NewDecoder(r.Body).Decode(&why); err != nil && !errors.Is(err, io.EOF) {
+			http.Error(w, "invalid body", http.StatusBadRequest)
+			return
+		}
+		if msg := why.invalid(rejectReasons); msg != "" {
+			http.Error(w, msg, http.StatusBadRequest)
+			return
+		}
+	}
 	var j Job
 	if accept {
 		j, err = h.svc.Accept(r.Context(), id, driverID)
 	} else {
-		j, err = h.svc.Reject(r.Context(), id, driverID)
+		j, err = h.svc.Reject(r.Context(), id, driverID, why)
+	}
+	if errors.Is(err, ErrOfferExpired) {
+		http.Error(w, "offer has expired", http.StatusConflict)
+		return
 	}
 	if errors.Is(err, ErrNotFound) {
 		http.Error(w, "not found", http.StatusNotFound)
@@ -265,6 +349,7 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Status Status `json:"status"`
+		Why
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || !body.Status.Valid() {
 		http.Error(w, "valid status required", http.StatusBadRequest)
@@ -279,11 +364,21 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if body.Status == StatusCancelled {
+		if msg := body.Why.invalid(cancelReasons); msg != "" {
+			http.Error(w, msg, http.StatusBadRequest)
+			return
+		}
+	}
 	driverID, ok := actorDriverID(w, r)
 	if !ok {
 		return
 	}
-	j, err := h.svc.UpdateStatus(r.Context(), id, body.Status, driverID)
+	j, err := h.svc.UpdateStatus(r.Context(), id, body.Status, driverID, body.Why)
+	if errors.Is(err, ErrOfferExpired) {
+		http.Error(w, "offer has expired", http.StatusConflict)
+		return
+	}
 	if errors.Is(err, ErrNotFound) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
@@ -302,6 +397,75 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, j)
+}
+
+func (j *Job) hideFromCustomer() {
+	j.OfferedAt, j.OfferExpiresAt, j.OpenIncidents = nil, nil, nil
+}
+
+func (h *Handler) reassign(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		http.Error(w, "invalid id", http.StatusBadRequest)
+		return
+	}
+	var body struct {
+		DriverID uuid.UUID `json:"driver_id"`
+		Reason   string    `json:"reason"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.DriverID == uuid.Nil {
+		http.Error(w, "driver_id required", http.StatusBadRequest)
+		return
+	}
+	body.Reason = strings.TrimSpace(body.Reason)
+	if body.Reason == "" || utf8.RuneCountInString(body.Reason) > maxNote {
+		http.Error(w, "reason required, at most 500 characters", http.StatusBadRequest)
+		return
+	}
+	out, err := h.svc.Reassign(r.Context(), id, body.DriverID, body.Reason)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		http.Error(w, "not found", http.StatusNotFound)
+	case errors.Is(err, ErrInvalidTransition):
+		http.Error(w, "job is not under way", http.StatusConflict)
+	case errors.Is(err, ErrUnknownDriver):
+		http.Error(w, "unknown driver", http.StatusBadRequest)
+	case errors.Is(err, ErrSameDriver):
+		http.Error(w, "job already belongs to this driver", http.StatusConflict)
+	case err != nil:
+		h.log.ErrorContext(r.Context(), "reassign job", "err", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+	default:
+		writeJSON(w, http.StatusOK, out)
+	}
+}
+
+func (h *Handler) detention(w http.ResponseWriter, r *http.Request) {
+	j, _, ok := h.readable(w, r)
+	if !ok {
+		return
+	}
+	d, err := h.svc.Detention(r.Context(), j.ID)
+	if err != nil {
+		h.log.ErrorContext(r.Context(), "job detention", "err", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, d)
+}
+
+func (h *Handler) suggestedDrivers(w http.ResponseWriter, r *http.Request) {
+	j, _, ok := h.readable(w, r)
+	if !ok {
+		return
+	}
+	items, err := h.svc.SuggestedDrivers(r.Context(), j)
+	if err != nil {
+		h.log.ErrorContext(r.Context(), "suggested drivers", "err", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 func writeJSON(w http.ResponseWriter, code int, body any) {

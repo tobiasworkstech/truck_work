@@ -43,7 +43,8 @@ class StatusBadge extends StatelessWidget {
   static StatusTone _toneForInvoice(String? s) => switch (s) {
         'paid' => StatusTone.success,
         'overdue' => StatusTone.danger,
-        'sent' => StatusTone.info,
+        'sent' || 'processing' => StatusTone.info,
+        'payment_returned' => StatusTone.danger,
         'cancelled' => StatusTone.muted,
         _ => StatusTone.warn, // draft / null
       };

@@ -95,10 +95,11 @@ func main() {
 	// Discovery failure degrades to a warning; /oauth/* simply won't
 	// mount. The prod misconfig hard-exit lives in the verifier block.
 	var oidcH *gwoidc.Handler
+	sessions := gwoidc.NewSessions(sess, logger)
 	if cfg.OIDCIssuer != "" {
 		build := func() error {
 			h, err := gwoidc.New(ctx, cfg.OIDCIssuer, cfg.OIDCClient,
-				cfg.OIDCClientSecret, cfg.OIDCRedirectURL, cfg.PostLoginRedirect, cfg.AllowedOrigins, sess, logger)
+				cfg.OIDCClientSecret, cfg.OIDCRedirectURL, cfg.PostLoginRedirect, cfg.AllowedOrigins, sessions, logger)
 			if err == nil {
 				oidcH = h
 			}
@@ -203,7 +204,7 @@ func main() {
 
 	apiHandler := authMW(router)
 	apiHandler = security.MaxBytes(cfg.MaxRequestBytes)(apiHandler)
-	apiHandler = gwoidc.SessionMiddleware(sess,
+	apiHandler = gwoidc.SessionMiddleware(sessions,
 		gwoidc.TrustedOrigins(cfg.AllowedOrigins, cfg.OIDCRedirectURL), logger)(apiHandler)
 	apiHandler = rl.Middleware(apiHandler)
 	apiHandler = mreg.Middleware("/api")(apiHandler)

@@ -1,7 +1,6 @@
 package tickets
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/tobiasworkstech/truck_work/pkg/auth"
 	"github.com/tobiasworkstech/truck_work/pkg/cursor"
+	"github.com/tobiasworkstech/truck_work/pkg/imgsniff"
 )
 
 type Handler struct {
@@ -42,6 +42,9 @@ func (h *Handler) Register(mux *http.ServeMux, mw func(http.Handler) http.Handle
 	// closing the ticket; the existing /complete endpoint still
 	// stamps notes on close for backward compat with older clients.
 	mux.Handle("PATCH /tickets/{id}", wrap([]string{"driver", "dispatcher", "admin"}, h.update))
+	mux.Handle("POST /tickets/{id}/confirm", wrap([]string{"customer"}, h.confirm))
+	mux.Handle("POST /tickets/{id}/dispute", wrap([]string{"customer"}, h.dispute))
+	mux.Handle("POST /tickets/{id}/resolve", wrap([]string{"dispatcher", "admin"}, h.resolve))
 }
 
 func roleGuard(roles []string, fn http.HandlerFunc) http.HandlerFunc {
@@ -64,7 +67,7 @@ func roleGuard(roles []string, fn http.HandlerFunc) http.HandlerFunc {
 // driverOwns returns true when the caller is staff (admin/dispatcher) OR
 // when the caller is a driver whose JWT subject matches the ticket's driver_id.
 // When auth is off (no claims) it returns true so dev flows keep working.
-func driverOwns(r *http.Request, ticketDriverID uuid.UUID) bool {
+func driverOwns(r *http.Request, t Ticket) bool {
 	c, _ := auth.ClaimsFromContext(r.Context())
 	if c == nil {
 		return true
@@ -79,7 +82,7 @@ func driverOwns(r *http.Request, ticketDriverID uuid.UUID) bool {
 	if err != nil {
 		return false
 	}
-	return sub == ticketDriverID
+	return sub == t.DriverID && !t.DriverReleased
 }
 
 // callerOwns is the read-side analogue of driverOwns that also recognises
@@ -98,7 +101,7 @@ func callerOwns(r *http.Request, t Ticket) bool {
 	if err != nil {
 		return false
 	}
-	if auth.HasRole(c, "driver") && sub == t.DriverID {
+	if auth.HasRole(c, "driver") && sub == t.DriverID && !t.DriverReleased {
 		return true
 	}
 	if auth.HasRole(c, "customer") && t.CustomerID != nil && sub == *t.CustomerID {
@@ -118,6 +121,14 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		}
 		f.DriverID = &id
 	}
+	if j := q.Get("job_id"); j != "" {
+		id, err := uuid.Parse(j)
+		if err != nil {
+			http.Error(w, "invalid job_id", http.StatusBadRequest)
+			return
+		}
+		f.JobID = &id
+	}
 	if cid := q.Get("customer_id"); cid != "" {
 		id, err := uuid.Parse(cid)
 		if err != nil {
@@ -128,6 +139,12 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	if f.Status != "" && !f.Status.Valid() {
 		http.Error(w, "invalid status", http.StatusBadRequest)
+		return
+	}
+	switch f.ReviewStatus = q.Get("review_status"); f.ReviewStatus {
+	case "", ReviewNone, ReviewConfirmed, ReviewDisputed, ReviewResolved:
+	default:
+		http.Error(w, "invalid review_status", http.StatusBadRequest)
 		return
 	}
 	c, _ := auth.ClaimsFromContext(r.Context())
@@ -164,6 +181,9 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	for i := range page.Tickets {
+		page.Tickets[i] = view(r, page.Tickets[i])
+	}
 	resp := map[string]any{"tickets": page.Tickets}
 	if next := cursor.Encode(page.Next); next != "" {
 		resp["next_cursor"] = next
@@ -194,34 +214,16 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	t = view(r, t)
 	if h.svc.ObjectStore() != nil {
-		// Build photo URLs using the request's own host so the URL is
-		// reachable by whichever client made the call:
-		//   iOS sim   → localhost:8082
-		//   Android   → 10.0.2.2:8082
-		//   browser   → localhost:8082 (Vite proxy /api/tickets/* → :8082)
-		// X-Forwarded-Proto/Host are honored when behind a gateway.
-		scheme := "http"
-		if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
-			scheme = proto
-		} else if r.TLS != nil {
-			scheme = "https"
-		}
-		host := r.Host
-		if fh := r.Header.Get("X-Forwarded-Host"); fh != "" {
-			host = fh
-		}
-		urls := make([]string, 0, len(t.PhotoKeys))
-		for i := range t.PhotoKeys {
-			urls = append(urls, fmt.Sprintf("%s://%s/tickets/%s/photos/%d", scheme, host, t.ID, i))
-		}
+		urls := photoURLs(t)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ticket":     t,
 			"photo_urls": urls,
 		})
 		return
 	}
-	writeJSON(w, http.StatusOK, t)
+	writeJSON(w, http.StatusOK, view(r, t))
 }
 
 func (h *Handler) uploadPhoto(w http.ResponseWriter, r *http.Request) {
@@ -241,9 +243,35 @@ func (h *Handler) uploadPhoto(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	if !driverOwns(r, owner.DriverID) {
+	if !driverOwns(r, owner) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
+	}
+	// A repeat of an upload that already succeeded appends nothing.
+	var idemKey uuid.UUID
+	if v := r.Header.Get("Idempotency-Key"); v != "" {
+		idemKey, err = uuid.Parse(v)
+		if err != nil || idemKey == uuid.Nil {
+			http.Error(w, "Idempotency-Key must be a UUID", http.StatusBadRequest)
+			return
+		}
+		stored, err := h.svc.PhotoUpload(r.Context(), id, idemKey)
+		if err != nil {
+			h.log.ErrorContext(r.Context(), "look up photo upload", "err", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		if stored != "" {
+			// Read again: owner may predate the upload that stored the key.
+			t, err := h.svc.Get(r.Context(), id)
+			if err != nil {
+				h.log.ErrorContext(r.Context(), "get ticket", "err", err)
+				http.Error(w, "internal error", http.StatusInternalServerError)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"ticket": view(r, t), "key": stored})
+			return
+		}
 	}
 	if h.svc.ObjectStore() == nil {
 		http.Error(w, "object storage not configured", http.StatusServiceUnavailable)
@@ -268,15 +296,12 @@ func (h *Handler) uploadPhoto(w http.ResponseWriter, r *http.Request) {
 	// serving arbitrary bytes back to the SPA under image/* content
 	// types, which is the canonical stored-XSS / pixel-tracker /
 	// drive-by setup.
-	peek := make([]byte, 512)
-	n, readErr := io.ReadFull(file, peek)
-	if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
+	detectedType, ext, body, ok, readErr := imgsniff.Sniff(file)
+	if readErr != nil {
 		h.log.ErrorContext(r.Context(), "read photo for sniff", "err", readErr)
 		http.Error(w, "read failed", http.StatusBadRequest)
 		return
 	}
-	peek = peek[:n]
-	detectedType, ok := detectImageMIME(peek)
 	if !ok {
 		http.Error(w, "unsupported file type — expected jpeg/png/webp/gif/heic", http.StatusUnsupportedMediaType)
 		return
@@ -285,19 +310,27 @@ func (h *Handler) uploadPhoto(w http.ResponseWriter, r *http.Request) {
 	// Use the sniffed extension for the storage key — drops attacker
 	// control over the suffix while keeping URLs / Content-Disposition
 	// guessable for legitimate clients.
-	ext := extForMIME(detectedType)
 	key := fmt.Sprintf("tickets/%s/%s%s", id, uuid.New(), ext)
-
-	// Re-stitch the peek buffer in front of the remaining stream so
-	// the upload sees the full original bytes.
-	body := io.MultiReader(bytes.NewReader(peek), file)
 
 	if err := h.svc.ObjectStore().Put(r.Context(), key, body, header.Size, detectedType); err != nil {
 		h.log.ErrorContext(r.Context(), "put object", "err", err)
 		http.Error(w, "upload failed", http.StatusInternalServerError)
 		return
 	}
-	t, err := h.svc.AppendPhoto(r.Context(), id, key)
+	var t Ticket
+	if idemKey == uuid.Nil {
+		t, err = h.svc.AppendPhoto(r.Context(), id, key)
+	} else {
+		var stored string
+		t, stored, err = h.svc.AppendPhotoOnce(r.Context(), id, idemKey, key)
+		if err == nil && stored != key {
+			// A concurrent repeat won; drop the copy just uploaded.
+			if err := h.svc.ObjectStore().Delete(r.Context(), key); err != nil {
+				h.log.WarnContext(r.Context(), "delete duplicate photo", "err", err)
+			}
+			key = stored
+		}
+	}
 	if errors.Is(err, ErrNotFound) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
@@ -307,7 +340,7 @@ func (h *Handler) uploadPhoto(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ticket": t, "key": key})
+	writeJSON(w, http.StatusOK, map[string]any{"ticket": view(r, t), "key": key})
 }
 
 func (h *Handler) complete(w http.ResponseWriter, r *http.Request) {
@@ -326,7 +359,7 @@ func (h *Handler) complete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	if !driverOwns(r, owner.DriverID) {
+	if !driverOwns(r, owner) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
@@ -355,11 +388,15 @@ func (h *Handler) complete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		if errors.Is(err, ErrAlreadyCompleted) {
+			http.Error(w, "ticket is already completed", http.StatusConflict)
+			return
+		}
 		h.log.ErrorContext(r.Context(), "complete ticket", "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, t)
+	writeJSON(w, http.StatusOK, view(r, t))
 }
 
 // update persists fields that can change without a status transition.
@@ -394,7 +431,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.Notes == nil {
-		writeJSON(w, http.StatusOK, owner)
+		writeJSON(w, http.StatusOK, view(r, owner))
 		return
 	}
 	t, err := h.svc.UpdateNotes(r.Context(), id, *body.Notes)
@@ -407,7 +444,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, t)
+	writeJSON(w, http.StatusOK, view(r, t))
 }
 
 func (h *Handler) getPhoto(w http.ResponseWriter, r *http.Request) {
@@ -456,54 +493,12 @@ func writeJSON(w http.ResponseWriter, code int, body any) {
 	_ = json.NewEncoder(w).Encode(body)
 }
 
-// detectImageMIME runs http.DetectContentType on the leading bytes of
-// the upload AND a manual HEIC/HEIF brand check the stdlib lacks. The
-// allow-list is the formats real driver phones actually produce:
-// JPEG/PNG/WebP/GIF on Android, HEIC/HEIF on iOS.
-func detectImageMIME(peek []byte) (string, bool) {
-	switch t := http.DetectContentType(peek); t {
-	case "image/jpeg", "image/png", "image/webp", "image/gif":
-		return t, true
+// photoURLs are relative to the gateway, which is how every client reaches this
+// service. Nothing from the request goes into them.
+func photoURLs(t Ticket) []string {
+	urls := make([]string, 0, len(t.PhotoKeys))
+	for i := range t.PhotoKeys {
+		urls = append(urls, fmt.Sprintf("/api/tickets/tickets/%s/photos/%d", t.ID, i))
 	}
-	if heicBrand(peek) {
-		return "image/heic", true
-	}
-	return "", false
-}
-
-// heicBrand recognises the ISO BMFF "ftyp" box and the brand codes
-// HEIC files declare. Real-world iPhones emit "heic" / "heix" /
-// "mif1" most commonly; the full list catches HEVC + multi-image
-// variants too.
-func heicBrand(peek []byte) bool {
-	if len(peek) < 12 {
-		return false
-	}
-	if string(peek[4:8]) != "ftyp" {
-		return false
-	}
-	switch string(peek[8:12]) {
-	case "heic", "heix", "hevc", "hevx", "heim", "heis", "mif1", "msf1":
-		return true
-	}
-	return false
-}
-
-// extForMIME maps the SNIFFED type back to a filename suffix used for
-// the MinIO object key. Sniffed (not client-supplied) so an attacker
-// can't smuggle ".php" or ".html" past the storage layer.
-func extForMIME(mime string) string {
-	switch mime {
-	case "image/jpeg":
-		return ".jpg"
-	case "image/png":
-		return ".png"
-	case "image/webp":
-		return ".webp"
-	case "image/gif":
-		return ".gif"
-	case "image/heic", "image/heif":
-		return ".heic"
-	}
-	return ""
+	return urls
 }

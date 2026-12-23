@@ -2,7 +2,9 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../auth/auth_controller.dart';
+import '../models/eta.dart';
 import 'api_client.dart';
+import 'auth_interceptor.dart';
 import 'dispatch_api.dart' show apiEnvProvider;
 
 class TrackingPing {
@@ -94,14 +96,30 @@ class TrackingApi {
   TrackingApi(this._dio);
   final Dio _dio;
 
-  Future<void> ping(TrackingPing p) async {
-    await _dio.post<dynamic>('/tracking/ping', data: p.toJson());
+  /// With [owner], the ping is only sent while that user is signed in.
+  Future<void> ping(TrackingPing p, {String? owner}) async {
+    await _dio.post<dynamic>(
+      '/tracking/ping',
+      data: p.toJson(),
+      options: owner == null ? null : Options(extra: {ownerExtra: owner}),
+    );
   }
 
   Future<List<TrackingLocation>> history(String jobId) async {
     final res = await _dio.get<List<dynamic>>('/tracking/history/$jobId');
     final raw = res.data ?? const <dynamic>[];
     return raw.cast<Map<String, dynamic>>().map(TrackingLocation.fromJson).toList(growable: false);
+  }
+
+  /// Null when there is nothing to show: not under way, or no position yet.
+  Future<Eta?> eta(String jobId) async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>('/tracking/eta/$jobId');
+      return res.data == null ? null : Eta.fromJson(res.data!);
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 404) return null;
+      rethrow;
+    }
   }
 
   Future<List<TrackingLocation>> live() async {
@@ -113,6 +131,6 @@ class TrackingApi {
 
 final trackingApiProvider = Provider<TrackingApi>((ref) {
   final env = ref.watch(apiEnvProvider);
-  final tokens = ref.watch(tokenStoreProvider);
-  return TrackingApi(buildClient(baseUrl: env.trackingUrl, tokens: tokens));
+  final session = ref.watch(authControllerProvider.notifier);
+  return TrackingApi(buildClient(baseUrl: env.trackingUrl, session: session));
 });

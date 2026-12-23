@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { truckBadge } from './TruckDetail';
 import { truckResource } from '../api/trucks';
 import { driversApi } from '../api/dispatch';
 import { AutoRefresh } from '../components/AutoRefresh';
@@ -105,7 +107,7 @@ export function Trucks() {
             <div style={{ marginTop: 12 }}>No trucks in your fleet yet.</div>
           </div>
         ) : (
-          <table>
+          <table className="stack-table">
             <thead>
               <tr>
                 <th>Name</th>
@@ -116,19 +118,19 @@ export function Trucks() {
             </thead>
             <tbody>
               {data.items.map((item) => {
-                const badgeClass =
-                  item.status === 'available' ? 'completed' :
-                  item.status === 'in_use' ? 'accepted' : 'rejected';
+                const badgeClass = truckBadge(item.status);
                 return (
                   <tr key={item.id}>
-                    <td style={{ fontWeight: 600 }}>{item.name}</td>
-                    <td style={{ textTransform: 'capitalize' }} className="muted">{item.type}</td>
-                    <td>
+                    <td data-label="Name" style={{ fontWeight: 600 }}>
+                      <Link to={`/trucks/${item.id}`}>{item.name}</Link>
+                    </td>
+                    <td data-label="Type" style={{ textTransform: 'capitalize' }} className="muted">{item.type}</td>
+                    <td data-label="Driver">
                       {item.driver_id
                         ? (drivers?.find(d => d.id === item.driver_id)?.name || <code>{item.driver_id.slice(0, 8)}…</code>)
                         : <span className="muted">unassigned</span>}
                     </td>
-                    <td>
+                    <td data-label="Status">
                       <span className={`badge ${badgeClass}`}>{statusText(item.status)}</span>
                     </td>
                   </tr>

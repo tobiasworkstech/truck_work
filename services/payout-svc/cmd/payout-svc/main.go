@@ -8,6 +8,8 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	// SETTLEMENT_TIMEZONE names an IANA zone; do not depend on the image.
+	_ "time/tzdata"
 
 	"github.com/tobiasworkstech/truck_work/pkg/audit"
 	"github.com/tobiasworkstech/truck_work/pkg/auth"
@@ -16,6 +18,8 @@ import (
 	"github.com/tobiasworkstech/truck_work/pkg/log"
 	"github.com/tobiasworkstech/truck_work/pkg/metrics"
 	"github.com/tobiasworkstech/truck_work/pkg/natsx"
+	"github.com/tobiasworkstech/truck_work/pkg/objstore"
+	"github.com/tobiasworkstech/truck_work/pkg/payments"
 	"github.com/tobiasworkstech/truck_work/pkg/pg"
 	"github.com/tobiasworkstech/truck_work/pkg/tracing"
 	"github.com/tobiasworkstech/truck_work/services/payout-svc/internal/config"
@@ -33,6 +37,12 @@ func main() {
 		os.Exit(1)
 	}
 	if err := auth.CheckDevLogin(cfg.AuthEnabled, cfg.DevLoginEnabled); err != nil {
+		logger.Error("startup blocked", "err", err)
+		os.Exit(1)
+	}
+
+	payCfg, err := payments.ConfigFromEnv(os.Getenv)
+	if err != nil {
 		logger.Error("startup blocked", "err", err)
 		os.Exit(1)
 	}
@@ -107,7 +117,36 @@ func main() {
 	rec := audit.NewRecorder("payout-svc")
 	repo := payout.NewRepo(pool)
 	svc := payout.NewService(repo, pool, pub, rec)
-	h := payout.NewHandler(svc, logger)
+	// The engine exists without a provider too: it reads earlier attempts and
+	// reopens returned payouts.
+	pay := payments.NewEngine(payout.PaymentOptions(payCfg), pool, payCfg.NewProvider(),
+		payout.NewPaymentSubject(svc), pub, rec, logger)
+	if pay.Enabled() {
+		logger.Warn("payments use a SIMULATED bank; no real money moves", "bank_url", payCfg.BankURL)
+		go pay.Run(ctx)
+	}
+	go pay.RunMetrics(ctx, mreg.Reg)
+	h := payout.NewHandler(svc, logger).UsePayments(pay)
+
+	zone, err := time.LoadLocation(cfg.SettlementTimezone)
+	if err != nil {
+		logger.Error("invalid SETTLEMENT_TIMEZONE: want an IANA name such as America/Chicago", "value", cfg.SettlementTimezone)
+		os.Exit(1)
+	}
+	h.UseSettlementZone(zone)
+	// Without object storage, expenses can still be sent, without receipts.
+	if obj, err := objstore.New(ctx, objstore.Config{
+		Endpoint:  cfg.MinIOEndpoint,
+		AccessKey: cfg.MinIOAccessKey,
+		SecretKey: cfg.MinIOSecretKey,
+		UseSSL:    cfg.MinIOUseSSL,
+		Region:    cfg.MinIORegion,
+		Bucket:    cfg.MinIOBucket,
+	}); err != nil {
+		logger.Warn("object storage unavailable; receipt photos disabled", "err", err)
+	} else {
+		h.UseStore(obj)
+	}
 
 	consumer := payout.NewConsumer(js, svc, logger)
 	if err := consumer.Run(ctx); err != nil {

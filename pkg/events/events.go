@@ -17,22 +17,37 @@ const (
 	StreamTracking = "TRACKING"
 	StreamInvoices = "INVOICES"
 	StreamPayouts  = "PAYOUTS"
+	StreamBookings = "BOOKINGS"
+	StreamPayments = "PAYMENTS"
+	StreamTrucks   = "TRUCKS"
+
+	SubjectTruckDefectReported = "trucks.defect_reported"
+	SubjectTicketDisputed      = "tickets.disputed"
+	SubjectDisputeResolved     = "tickets.dispute_resolved"
 
 	SubjectJobCreated       = "jobs.created"
 	SubjectJobAssigned      = "jobs.assigned"
 	SubjectJobStatusChanged = "jobs.status_changed"
+	SubjectJobOffered       = "jobs.offered"
+	SubjectJobUnassigned    = "jobs.unassigned"
+
+	SubjectBookingRequested = "bookings.requested"
+	SubjectBookingDeclined  = "bookings.declined"
 
 	SubjectTicketCreated   = "tickets.created"
 	SubjectTicketCompleted = "tickets.completed"
 
-	SubjectTrackingPinged    = "tracking.pinged"
-	SubjectGeofenceEntered   = "tracking.geofence_entered"
-	SubjectGeofenceExited    = "tracking.geofence_exited"
+	SubjectTrackingPinged  = "tracking.pinged"
+	SubjectGeofenceEntered = "tracking.geofence_entered"
+	SubjectGeofenceExited  = "tracking.geofence_exited"
 
 	SubjectJobCompleted = "jobs.completed"
 
 	SubjectInvoiceCreated = "invoices.created"
 	SubjectPayoutPaid     = "payouts.paid"
+	SubjectInvoicePaid    = "invoices.paid"
+
+	SubjectPaymentReturned = "payments.returned"
 )
 
 type Envelope struct {
@@ -58,8 +73,15 @@ type JobCreated struct {
 	Pickup     string    `json:"pickup"`
 	Dropoff    string    `json:"dropoff"`
 	Scheduled  time.Time `json:"scheduled_at"`
+	// Set on the loads of an order.
+	OrderID      string `json:"order_id,omitempty"`
+	LoadNumber   int    `json:"load_number,omitempty"`
+	LoadsOrdered int    `json:"loads_ordered,omitempty"`
 }
 
+// Seq orders the events of one job: it grows with every transition, so a
+// consumer drops an event older than what it has already applied. Envelopes
+// written before it existed carry 0.
 type JobAssigned struct {
 	JobID      string   `json:"job_id"`
 	CustomerID string   `json:"customer_id,omitempty"`
@@ -68,12 +90,52 @@ type JobAssigned struct {
 	PickupLng  *float64 `json:"pickup_lng,omitempty"`
 	DropoffLat *float64 `json:"dropoff_lat,omitempty"`
 	DropoffLng *float64 `json:"dropoff_lng,omitempty"`
+	Seq        int64    `json:"seq,omitempty"`
 }
 
+// JobUnassigned fires when a job is taken from the driver who had accepted it.
+type JobUnassigned struct {
+	JobID    string `json:"job_id"`
+	DriverID string `json:"driver_id"`
+	Seq      int64  `json:"seq"`
+}
+
+// JobStatusChanged's Reason, DriverID and CustomerID are optional:
+// envelopes written before they existed do not carry them.
 type JobStatusChanged struct {
-	JobID string `json:"job_id"`
-	From  string `json:"from"`
-	To    string `json:"to"`
+	JobID      string `json:"job_id"`
+	From       string `json:"from"`
+	To         string `json:"to"`
+	Reason     string `json:"reason,omitempty"`
+	DriverID   string `json:"driver_id,omitempty"`
+	CustomerID string `json:"customer_id,omitempty"`
+	Seq        int64  `json:"seq,omitempty"`
+}
+
+// JobOffered fires when a job is offered to a driver. ExpiresAt is absent
+// when offers do not expire.
+type JobOffered struct {
+	JobID      string     `json:"job_id"`
+	DriverID   string     `json:"driver_id"`
+	CustomerID string     `json:"customer_id"`
+	Pickup     string     `json:"pickup"`
+	Dropoff    string     `json:"dropoff"`
+	Scheduled  time.Time  `json:"scheduled_at"`
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+}
+
+type BookingRequested struct {
+	BookingRequestID string    `json:"booking_request_id"`
+	CustomerID       string    `json:"customer_id"`
+	Pickup           string    `json:"pickup"`
+	Dropoff          string    `json:"dropoff"`
+	RequestedFor     time.Time `json:"requested_for"`
+}
+
+type BookingDeclined struct {
+	BookingRequestID string `json:"booking_request_id"`
+	CustomerID       string `json:"customer_id"`
+	Reason           string `json:"reason"`
 }
 
 type JobCompleted struct {
@@ -82,6 +144,14 @@ type JobCompleted struct {
 	DriverID   string `json:"driver_id,omitempty"`
 	Pickup     string `json:"pickup"`
 	Dropoff    string `json:"dropoff"`
+	Seq        int64  `json:"seq,omitempty"`
+	// Waiting time beyond the free allowance, and the charges it suggests.
+	// Nothing sets an amount from these. The customer's cover every driver who
+	// waited, the driver's only the one in DriverID.
+	DetentionMinutes       int   `json:"detention_minutes,omitempty"`
+	DetentionCustomerCents int64 `json:"detention_customer_cents,omitempty"`
+	DetentionDriverMinutes int   `json:"detention_driver_minutes,omitempty"`
+	DetentionDriverCents   int64 `json:"detention_driver_cents,omitempty"`
 }
 
 type TicketCreated struct {
@@ -141,12 +211,59 @@ type InvoiceCreated struct {
 	Amount     float64 `json:"amount"`
 }
 
+// InvoicePaid fires once, when the transfer paying an invoice settles.
+type InvoicePaid struct {
+	InvoiceID   string    `json:"invoice_id"`
+	CustomerID  string    `json:"customer_id"`
+	Amount      float64   `json:"amount"`
+	AmountCents int64     `json:"amount_cents"`
+	PaidAt      time.Time `json:"paid_at"`
+}
+
+// PaymentReturned fires when a settled payment is taken back, for staff to act.
+type PaymentReturned struct {
+	PaymentID   string `json:"payment_id"`
+	Kind        string `json:"kind"` // "invoice" or "payout"
+	SubjectID   string `json:"subject_id"`
+	PartyID     string `json:"party_id"`
+	AmountCents int64  `json:"amount_cents"`
+}
+
+// TruckDefectReported fires when an inspection finds a truck unsafe. It
+// carries no note text.
+type TruckDefectReported struct {
+	InspectionID string    `json:"inspection_id"`
+	TruckID      string    `json:"truck_id"`
+	TruckName    string    `json:"truck_name"`
+	DriverID     string    `json:"driver_id,omitempty"`
+	FailedCodes  []string  `json:"failed_codes"`
+	At           time.Time `json:"at"`
+}
+
+// TicketDisputed and DisputeResolved never carry what either side wrote.
+type TicketDisputed struct {
+	TicketID   string    `json:"ticket_id"`
+	JobID      string    `json:"job_id"`
+	CustomerID string    `json:"customer_id"`
+	At         time.Time `json:"at"`
+}
+
+type DisputeResolved struct {
+	TicketID   string    `json:"ticket_id"`
+	JobID      string    `json:"job_id"`
+	CustomerID string    `json:"customer_id"`
+	Outcome    string    `json:"outcome"` // "upheld" or "adjusted"
+	At         time.Time `json:"at"`
+}
+
 type PayoutPaid struct {
 	PayoutID string    `json:"payout_id"`
 	JobID    string    `json:"job_id,omitempty"`
 	DriverID string    `json:"driver_id"`
 	Amount   float64   `json:"amount"`
 	PaidAt   time.Time `json:"paid_at"`
+	// The part of Amount (the total) that is approved expenses.
+	ExpensesCents int64 `json:"expenses_cents,omitempty"`
 }
 
 // Publisher writes envelopes to the transactional outbox. The actual
@@ -266,6 +383,27 @@ func EnsureStreams(ctx context.Context, js jetstream.JetStream) error {
 		{
 			Name:      StreamPayouts,
 			Subjects:  []string{"payouts.>"},
+			Retention: jetstream.LimitsPolicy,
+			Storage:   jetstream.FileStorage,
+			MaxAge:    30 * 24 * time.Hour,
+		},
+		{
+			Name:      StreamBookings,
+			Subjects:  []string{"bookings.>"},
+			Retention: jetstream.LimitsPolicy,
+			Storage:   jetstream.FileStorage,
+			MaxAge:    30 * 24 * time.Hour,
+		},
+		{
+			Name:      StreamTrucks,
+			Subjects:  []string{"trucks.>"},
+			Retention: jetstream.LimitsPolicy,
+			Storage:   jetstream.FileStorage,
+			MaxAge:    30 * 24 * time.Hour,
+		},
+		{
+			Name:      StreamPayments,
+			Subjects:  []string{"payments.>"},
 			Retention: jetstream.LimitsPolicy,
 			Storage:   jetstream.FileStorage,
 			MaxAge:    30 * 24 * time.Hour,

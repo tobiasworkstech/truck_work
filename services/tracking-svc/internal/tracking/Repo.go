@@ -19,6 +19,15 @@ type JobAccess struct {
 	JobID      uuid.UUID
 	CustomerID *uuid.UUID
 	DriverID   *uuid.UUID
+
+	// What an arrival estimate needs. Status is "" until an event sets it.
+	Status     string
+	PickupLat  *float64
+	PickupLng  *float64
+	DropoffLat *float64
+	DropoffLng *float64
+	// Seq orders the assignment facts of one job.
+	Seq int64
 }
 
 type Location struct {
@@ -102,20 +111,59 @@ func (r *Repo) GetJobHistory(ctx context.Context, jobID string) ([]Location, err
 }
 
 // UpsertJobAccess merges ownership facts as they arrive: jobs.created
-// brings the customer, jobs.assigned the driver (possibly repeatedly on
-// reassignment). COALESCE keeps whichever side the incoming event
-// doesn't carry, so event ordering and redelivery don't matter.
+// brings the customer, jobs.assigned the driver and the places (possibly
+// repeatedly on reassignment). COALESCE keeps whatever the incoming event
+// does not carry. A driver is taken only from an event at least as new as the
+// last one applied, so a late or redelivered one cannot bring an old driver
+// back.
 func (r *Repo) UpsertJobAccess(ctx context.Context, a JobAccess) error {
 	q := `
-		INSERT INTO tracking_job_access (job_id, customer_id, driver_id, updated_at)
-		VALUES ($1, $2, $3, now())
+		INSERT INTO tracking_job_access AS t (job_id, customer_id, driver_id, assign_seq,
+			pickup_lat, pickup_lng, dropoff_lat, dropoff_lng, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
 		ON CONFLICT (job_id) DO UPDATE SET
-			customer_id = COALESCE(EXCLUDED.customer_id, tracking_job_access.customer_id),
-			driver_id   = COALESCE(EXCLUDED.driver_id, tracking_job_access.driver_id),
+			customer_id = COALESCE(EXCLUDED.customer_id, t.customer_id),
+			driver_id   = CASE WHEN EXCLUDED.driver_id IS NOT NULL AND EXCLUDED.assign_seq >= t.assign_seq
+			                   THEN EXCLUDED.driver_id ELSE t.driver_id END,
+			assign_seq  = GREATEST(t.assign_seq, EXCLUDED.assign_seq),
+			pickup_lat  = COALESCE(EXCLUDED.pickup_lat, t.pickup_lat),
+			pickup_lng  = COALESCE(EXCLUDED.pickup_lng, t.pickup_lng),
+			dropoff_lat = COALESCE(EXCLUDED.dropoff_lat, t.dropoff_lat),
+			dropoff_lng = COALESCE(EXCLUDED.dropoff_lng, t.dropoff_lng),
 			updated_at  = now()
 	`
-	if _, err := r.pool.Exec(ctx, q, a.JobID, a.CustomerID, a.DriverID); err != nil {
+	if _, err := r.pool.Exec(ctx, q, a.JobID, a.CustomerID, a.DriverID, a.Seq,
+		a.PickupLat, a.PickupLng, a.DropoffLat, a.DropoffLng); err != nil {
 		return fmt.Errorf("upsert job access: %w", err)
+	}
+	return nil
+}
+
+// RevokeDriver takes the job away from its driver, unless a newer assignment
+// has already been applied. The row is created if the event came first.
+func (r *Repo) RevokeDriver(ctx context.Context, jobID uuid.UUID, seq int64) error {
+	_, err := r.pool.Exec(ctx, `
+		INSERT INTO tracking_job_access AS t (job_id, assign_seq, updated_at)
+		VALUES ($1, $2, now())
+		ON CONFLICT (job_id) DO UPDATE SET driver_id = NULL, assign_seq = EXCLUDED.assign_seq, updated_at = now()
+		WHERE EXCLUDED.assign_seq >= t.assign_seq
+	`, jobID, seq)
+	if err != nil {
+		return fmt.Errorf("revoke job access: %w", err)
+	}
+	return nil
+}
+
+// SetJobStatus records a job's status, newest event wins.
+func (r *Repo) SetJobStatus(ctx context.Context, jobID uuid.UUID, status string, seq int64) error {
+	_, err := r.pool.Exec(ctx, `
+		INSERT INTO tracking_job_access AS t (job_id, status, status_seq, updated_at)
+		VALUES ($1, $2, $3, now())
+		ON CONFLICT (job_id) DO UPDATE SET status = EXCLUDED.status, status_seq = EXCLUDED.status_seq, updated_at = now()
+		WHERE EXCLUDED.status_seq >= t.status_seq
+	`, jobID, status, seq)
+	if err != nil {
+		return fmt.Errorf("set job status: %w", err)
 	}
 	return nil
 }
@@ -123,8 +171,11 @@ func (r *Repo) UpsertJobAccess(ctx context.Context, a JobAccess) error {
 func (r *Repo) GetJobAccess(ctx context.Context, jobID uuid.UUID) (JobAccess, error) {
 	var a JobAccess
 	err := r.pool.QueryRow(ctx,
-		`SELECT job_id, customer_id, driver_id FROM tracking_job_access WHERE job_id = $1`, jobID,
-	).Scan(&a.JobID, &a.CustomerID, &a.DriverID)
+		`SELECT job_id, customer_id, driver_id, COALESCE(status, ''),
+			pickup_lat, pickup_lng, dropoff_lat, dropoff_lng, assign_seq
+		 FROM tracking_job_access WHERE job_id = $1`, jobID,
+	).Scan(&a.JobID, &a.CustomerID, &a.DriverID, &a.Status,
+		&a.PickupLat, &a.PickupLng, &a.DropoffLat, &a.DropoffLng, &a.Seq)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, ErrJobAccessNotFound
 	}
@@ -132,6 +183,21 @@ func (r *Repo) GetJobAccess(ctx context.Context, jobID uuid.UUID) (JobAccess, er
 		return a, fmt.Errorf("get job access: %w", err)
 	}
 	return a, nil
+}
+
+// LastPosition is the driver's newest ping on the job.
+func (r *Repo) LastPosition(ctx context.Context, jobID, driverID uuid.UUID) (lat, lng float64, at time.Time, found bool, err error) {
+	err = r.pool.QueryRow(ctx, `
+		SELECT ST_Y(geom::geometry), ST_X(geom::geometry), pinged_at FROM location_history
+		WHERE job_id = $1 AND driver_id = $2 ORDER BY pinged_at DESC LIMIT 1
+	`, jobID, driverID).Scan(&lat, &lng, &at)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, 0, at, false, nil
+	}
+	if err != nil {
+		return 0, 0, at, false, fmt.Errorf("last position: %w", err)
+	}
+	return lat, lng, at, true, nil
 }
 
 // GetLatestLocations returns the most recent location for each active driver

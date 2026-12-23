@@ -51,7 +51,7 @@ describe('resource paths include the resource segment', () => {
     expect(get).toHaveBeenCalledWith('/payouts?driver_id=drv-1');
     payoutResource.setAmount('p1', 50);
     expect(put).toHaveBeenCalledWith('/payouts/p1', { amount: 50 });
-    payoutResource.markPaid('p1');
-    expect(post).toHaveBeenCalledWith('/payouts/p1/pay');
+    payoutResource.markPaid('p1', 30000);
+    expect(post).toHaveBeenCalledWith('/payouts/p1/pay', { expected_amount_cents: 30000 });
   });
 });

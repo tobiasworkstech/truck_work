@@ -1,10 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../api/dispatch_api.dart';
-import '../api/ticket_api.dart';
 import '../models/job.dart';
 import '../models/ticket.dart';
-import 'location_tracker.dart';
+import '../queue/trip_queue.dart';
+import '../queue/trip_queue_provider.dart';
+import 'trip_tracking.dart';
 
 /// Where the driver is in the manual trip workflow, per-job.
 ///
@@ -40,12 +40,14 @@ enum TripPhase {
 /// the driver re-opens the app the server status + ticket photo count are
 /// enough to reconstruct the phase via [derivePhase]).
 class TripController extends StateNotifier<Map<String, TripPhase>> {
-  TripController(this._dispatch, this._tickets, this._tracker)
+  TripController(this._queue, this._tracking)
       : super(const <String, TripPhase>{});
 
-  final DispatchApi _dispatch;
-  final TicketApi _tickets;
-  final LocationTracker _tracker;
+  /// Server writes go through the offline queue, so each step is recorded at
+  /// once and sent when there is signal.
+  final TripQueue _queue;
+  /// Looked up on use, so that reading a phase does not set up tracking.
+  final TripTracking Function() _tracking;
 
   TripPhase phaseFor(String jobId) => state[jobId] ?? TripPhase.notStarted;
 
@@ -58,8 +60,11 @@ class TripController extends StateNotifier<Map<String, TripPhase>> {
   ///   0 photos → still at/before pickup
   ///   1 photo  → between pickup and dropoff
   ///   2 photos → ready to complete
-  TripPhase derivePhase(Job job, Ticket? ticket) {
-    final photos = ticket?.photoUrls.length ?? 0;
+  ///
+  /// Pass a job carrying the queued status and [photoCount] to include steps
+  /// not yet on the server.
+  TripPhase derivePhase(Job job, Ticket? ticket, {int? photoCount}) {
+    final photos = photoCount ?? ticket?.photoUrls.length ?? 0;
     if (job.status == JobStatus.completed) return TripPhase.completed;
     if (job.status == JobStatus.accepted) return TripPhase.notStarted;
     if (job.status == JobStatus.enRoute) return TripPhase.drivingToPickup;
@@ -72,20 +77,20 @@ class TripController extends StateNotifier<Map<String, TripPhase>> {
   }
 
   /// Step 1 — Start driving to pickup. Flips server status to en_route and
-  /// turns on background location streaming.
+  /// turns on location sharing, which TripTracking ends with the trip.
   Future<void> startDrivingToPickup(Job job) async {
     if (job.status != JobStatus.enRoute) {
-      await _dispatch.updateStatus(id: job.id, to: JobStatus.enRoute);
+      await _queue.enqueueStatus(job.id, JobStatus.enRoute);
     }
-    await _tracker.startFor(job.id);
     _setPhase(job.id, TripPhase.drivingToPickup);
+    await _tracking().begin(job);
   }
 
   /// Step 2 — Arrived at pickup. en_route → on_site. Tracking stays on so
   /// the admin still sees the driver's GPS while loading.
   Future<void> arrivedAtPickup(Job job) async {
     if (job.status != JobStatus.onSite) {
-      await _dispatch.updateStatus(id: job.id, to: JobStatus.onSite);
+      await _queue.enqueueStatus(job.id, JobStatus.onSite);
     }
     _setPhase(job.id, TripPhase.atPickup);
   }
@@ -95,13 +100,10 @@ class TripController extends StateNotifier<Map<String, TripPhase>> {
   /// second leg explicitly. Tracking stays on.
   Future<void> startDrivingToDropoff(Job job) async {
     if (job.status != JobStatus.enRouteDropoff) {
-      await _dispatch.updateStatus(id: job.id, to: JobStatus.enRouteDropoff);
-    }
-    if (_tracker.state.status != TrackingStatus.streaming ||
-        _tracker.state.jobId != job.id) {
-      await _tracker.startFor(job.id);
+      await _queue.enqueueStatus(job.id, JobStatus.enRouteDropoff);
     }
     _setPhase(job.id, TripPhase.drivingToDropoff);
+    await _tracking().begin(job);
   }
 
   /// Step 5 — Arrived at dropoff. Also client-only.
@@ -109,24 +111,12 @@ class TripController extends StateNotifier<Map<String, TripPhase>> {
     _setPhase(job.id, TripPhase.atDropoff);
   }
 
-  /// Step 7 — Complete the job. Closes the ticket then transitions server
-  /// status to completed. Delegates to RouteSimulator.finalize so the
-  /// completion path is shared with the auto-simulator flow.
-  Future<void> completeJob(Job job, {String? notes}) async {
-    try {
-      final ticket = await _tickets.findForJob(job.id);
-      if (ticket != null && ticket.status != TicketStatus.completed) {
-        await _tickets.complete(ticketId: ticket.id, notes: notes ?? '');
-      }
-      if (job.status != JobStatus.completed) {
-        await _dispatch.updateStatus(id: job.id, to: JobStatus.completed);
-      }
-      await _tracker.stop();
-      _setPhase(job.id, TripPhase.completed);
-    } catch (_) {
-      // Surface failures via thrown exception; caller (UI) shows a snackbar.
-      rethrow;
-    }
+  /// Step 7 — Complete the job: close the ticket, then move the job to
+  /// completed, in that order.
+  Future<void> completeJob(Job job, {String? ticketId, String? notes}) async {
+    await _queue.enqueueJobCompletion(job.id, ticketId: ticketId, notes: notes);
+    _setPhase(job.id, TripPhase.completed);
+    await _tracking().apply();
   }
 
   /// Reset phase for a job — used if the driver wants to undo or the
@@ -140,8 +130,7 @@ class TripController extends StateNotifier<Map<String, TripPhase>> {
 final tripControllerProvider =
     StateNotifierProvider<TripController, Map<String, TripPhase>>((ref) {
   return TripController(
-    ref.watch(dispatchApiProvider),
-    ref.watch(ticketApiProvider),
-    ref.read(locationTrackerProvider.notifier),
+    ref.watch(tripQueueProvider.notifier),
+    () => ref.read(tripTrackingProvider),
   );
 });

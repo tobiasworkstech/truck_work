@@ -18,6 +18,7 @@ func TestValidTransitionMatrix(t *testing.T) {
 		StatusEnRoute:        {StatusOnSite, StatusCancelled},
 		StatusOnSite:         {StatusEnRouteDropoff, StatusCompleted, StatusCancelled},
 		StatusEnRouteDropoff: {StatusCompleted, StatusCancelled},
+		StatusRejected:       {StatusCancelled},
 	}
 	all := []Status{
 		StatusPending, StatusAssigned, StatusOffered, StatusAccepted, StatusRejected,
@@ -43,6 +44,8 @@ func TestValidTransitionMatrix(t *testing.T) {
 	}
 }
 
+// Completed and cancelled are final; a rejected job can only be called off
+// here (offering it again goes through assign).
 func TestTerminalStatusesHaveNoExits(t *testing.T) {
 	for _, terminal := range []Status{StatusCompleted, StatusRejected, StatusCancelled} {
 		for _, to := range []Status{StatusPending, StatusEnRoute, StatusCompleted, StatusAccepted} {

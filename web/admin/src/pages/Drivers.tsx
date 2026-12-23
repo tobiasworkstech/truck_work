@@ -6,10 +6,8 @@ import { ErrorBox } from '../components/ErrorBox';
 import { InviteBanner } from '../components/InviteBanner';
 import { LoadMore } from '../components/LoadMore';
 import { SearchableSelect } from '../components/SearchableSelect';
+import { Availability, availability, busyDriverIds } from '../util/driverState';
 
-type DriverAvailability = 'available' | 'busy';
-
-const BUSY_JOB_STATUSES = new Set(['assigned', 'offered', 'accepted', 'en_route', 'on_site']);
 const REFRESH_MS = 10000;
 const PAGE_SIZE = 50;
 
@@ -42,29 +40,22 @@ export function Drivers() {
     },
   });
 
+  const duty = useMutation({
+    mutationFn: ({ id, onDuty }: { id: string; onDuty: boolean }) => driversApi.setDuty(id, onDuty),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['drivers'] }),
+  });
+
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [selectedDriverId, setSelectedDriverId] = useState('');
-  const [selectedStatus, setSelectedStatus] = useState<DriverAvailability | ''>('');
+  const [selectedStatus, setSelectedStatus] = useState<Availability | ''>('');
 
-  const busyDriverIds = useMemo(() => {
-    const ids = new Set<string>();
-    jobsData?.jobs.forEach((job) => {
-      if (job.driver_id && BUSY_JOB_STATUSES.has(job.status)) {
-        ids.add(job.driver_id);
-      }
-    });
-    return ids;
-  }, [jobsData]);
+  const busyIds = useMemo(() => busyDriverIds(jobsData?.jobs ?? []), [jobsData]);
 
   const driversWithAvailability = useMemo(
-    () =>
-      (data || []).map((driver) => ({
-        ...driver,
-        availability: busyDriverIds.has(driver.id) ? 'busy' as const : 'available' as const,
-      })),
-    [busyDriverIds, data],
+    () => (data || []).map((driver) => ({ ...driver, availability: availability(driver, busyIds) })),
+    [busyIds, data],
   );
 
   const filteredDrivers = useMemo(
@@ -153,6 +144,7 @@ export function Drivers() {
         </div>
         <ErrorBox error={error} />
         <ErrorBox error={jobsError} />
+        <ErrorBox error={duty.error} />
 
         <div className="row" style={{ marginBottom: 16 }}>
           <div className="field">
@@ -175,12 +167,13 @@ export function Drivers() {
             <label>Status</label>
             <SearchableSelect
               value={selectedStatus}
-              onChange={(value) => setSelectedStatus(value as DriverAvailability | '')}
+              onChange={(value) => setSelectedStatus(value as Availability | '')}
               style={{ minWidth: 180 }}
               options={[
                 { value: '', label: 'All statuses' },
                 { value: 'available', label: 'Available' },
                 { value: 'busy', label: 'Busy' },
+                { value: 'off duty', label: 'Off duty' },
               ]}
             />
           </div>
@@ -207,11 +200,14 @@ export function Drivers() {
             <div style={{ marginTop: 12 }}>No drivers found.</div>
           </div>
         ) : (
+          <div className="table-scroll">
           <table>
             <thead>
               <tr>
                 <th>Name</th>
                 <th>Status</th>
+                <th>Active jobs</th>
+                <th>Duty</th>
                 <th>Driver ID</th>
                 <th style={{ textAlign: 'right' }}>Registered</th>
               </tr>
@@ -221,9 +217,29 @@ export function Drivers() {
                 <tr key={driver.id}>
                   <td style={{ fontWeight: 600 }}>{driver.name}</td>
                   <td>
-                    <span className={`badge ${driver.availability === 'available' ? 'completed' : 'en_route'}`}>
+                    <span
+                      className={`badge ${driver.availability === 'available' ? 'completed' : driver.availability === 'busy' ? 'en_route' : ''}`}
+                    >
                       {driver.availability}
                     </span>
+                  </td>
+                  <td>{driver.active_jobs ?? '—'}</td>
+                  <td>
+                    {driver.on_duty === undefined ? (
+                      <span className="muted">—</span>
+                    ) : (
+                      <label className="duty-toggle">
+                        <input
+                          type="checkbox"
+                          role="switch"
+                          aria-label={`${driver.name} on duty`}
+                          checked={driver.on_duty}
+                          disabled={duty.isPending}
+                          onChange={(e) => duty.mutate({ id: driver.id, onDuty: e.target.checked })}
+                        />
+                        {driver.on_duty ? 'On duty' : 'Off duty'}
+                      </label>
+                    )}
                   </td>
                   <td><code>{driver.id}</code></td>
                   <td style={{ textAlign: 'right' }} className="muted">
@@ -233,6 +249,7 @@ export function Drivers() {
               ))}
             </tbody>
           </table>
+          </div>
         )}
         <LoadMore
           shown={data.length}

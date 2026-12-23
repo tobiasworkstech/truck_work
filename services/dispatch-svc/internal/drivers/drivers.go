@@ -18,11 +18,14 @@ import (
 var ErrNotFound = errors.New("driver not found")
 
 type Driver struct {
-	ID        uuid.UUID `json:"id"`
-	Name      string    `json:"name"`
-	Status    string    `json:"status"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID     uuid.UUID `json:"id"`
+	Name   string    `json:"name"`
+	Status string    `json:"status"`
+	OnDuty bool      `json:"on_duty"`
+	// ActiveJobs counts jobs accepted and not yet finished.
+	ActiveJobs int       `json:"active_jobs"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 type CreateInput struct {
@@ -49,6 +52,7 @@ func (r *Repo) CreateWithID(ctx context.Context, id uuid.UUID, in CreateInput) (
 		ID:     id,
 		Name:   in.Name,
 		Status: "available",
+		OnDuty: true,
 	}
 	err := r.pool.QueryRow(ctx, `
 		INSERT INTO drivers (id, name, status)
@@ -63,10 +67,7 @@ func (r *Repo) CreateWithID(ctx context.Context, id uuid.UUID, in CreateInput) (
 
 func (r *Repo) Get(ctx context.Context, id uuid.UUID) (Driver, error) {
 	var d Driver
-	err := r.pool.QueryRow(ctx, `
-		SELECT id, name, status, created_at, updated_at
-		FROM drivers WHERE id = $1
-	`, id).Scan(&d.ID, &d.Name, &d.Status, &d.CreatedAt, &d.UpdatedAt)
+	err := scanDriver(r.pool.QueryRow(ctx, driverView+` WHERE d.id = $1`, id), &d)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Driver{}, ErrNotFound
 	}
@@ -77,11 +78,7 @@ func (r *Repo) Get(ctx context.Context, id uuid.UUID) (Driver, error) {
 }
 
 func (r *Repo) List(ctx context.Context) ([]Driver, error) {
-	rows, err := r.pool.Query(ctx, `
-		SELECT id, name, status, created_at, updated_at
-		FROM drivers
-		ORDER BY created_at DESC
-	`)
+	rows, err := r.pool.Query(ctx, driverView+` ORDER BY d.created_at DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("list drivers: %w", err)
 	}
@@ -89,12 +86,42 @@ func (r *Repo) List(ctx context.Context) ([]Driver, error) {
 	var out []Driver
 	for rows.Next() {
 		var d Driver
-		if err := rows.Scan(&d.ID, &d.Name, &d.Status, &d.CreatedAt, &d.UpdatedAt); err != nil {
+		if err := scanDriver(rows, &d); err != nil {
 			return nil, fmt.Errorf("scan driver: %w", err)
 		}
 		out = append(out, d)
 	}
 	return out, rows.Err()
+}
+
+// driverView is a driver with the number of trips they are on.
+const driverView = `SELECT d.id, d.name, d.status, d.on_duty,
+	(SELECT count(*) FROM jobs j WHERE j.driver_id = d.id
+	   AND j.status IN ('accepted','en_route','on_site','en_route_dropoff')),
+	d.created_at, d.updated_at
+	FROM drivers d`
+
+func scanDriver(s interface{ Scan(...any) error }, d *Driver) error {
+	return s.Scan(&d.ID, &d.Name, &d.Status, &d.OnDuty, &d.ActiveJobs, &d.CreatedAt, &d.UpdatedAt)
+}
+
+// SetDuty puts a driver on or off duty. duty_changed_at moves only when the
+// value does.
+func (r *Repo) SetDuty(ctx context.Context, id uuid.UUID, onDuty bool) (Driver, error) {
+	tag, err := r.pool.Exec(ctx, `
+		UPDATE drivers SET
+			duty_changed_at = CASE WHEN on_duty <> $2 THEN now() ELSE duty_changed_at END,
+			updated_at      = CASE WHEN on_duty <> $2 THEN now() ELSE updated_at END,
+			on_duty = $2
+		WHERE id = $1
+	`, id, onDuty)
+	if err != nil {
+		return Driver{}, fmt.Errorf("set duty: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return Driver{}, ErrNotFound
+	}
+	return r.Get(ctx, id)
 }
 
 // ListFilter / Page add keyset pagination for the admin list. Bare List
@@ -116,13 +143,11 @@ func (r *Repo) ListPage(ctx context.Context, f ListFilter) (Page, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	rows, err := r.pool.Query(ctx, `
-		SELECT id, name, status, created_at, updated_at
-		FROM drivers
+	rows, err := r.pool.Query(ctx, driverView+`
 		WHERE ($1::timestamptz IS NULL
-		       OR created_at < $1::timestamptz
-		       OR (created_at = $1::timestamptz AND id < $2::uuid))
-		ORDER BY created_at DESC, id DESC
+		       OR d.created_at < $1::timestamptz
+		       OR (d.created_at = $1::timestamptz AND d.id < $2::uuid))
+		ORDER BY d.created_at DESC, d.id DESC
 		LIMIT $3
 	`, nullableTime(f.Cursor), nullableID(f.Cursor), limit+1)
 	if err != nil {
@@ -132,7 +157,7 @@ func (r *Repo) ListPage(ctx context.Context, f ListFilter) (Page, error) {
 	out := []Driver{}
 	for rows.Next() {
 		var d Driver
-		if err := rows.Scan(&d.ID, &d.Name, &d.Status, &d.CreatedAt, &d.UpdatedAt); err != nil {
+		if err := scanDriver(rows, &d); err != nil {
 			return Page{}, fmt.Errorf("scan driver: %w", err)
 		}
 		out = append(out, d)
@@ -171,6 +196,7 @@ type driverRepo interface {
 	Get(ctx context.Context, id uuid.UUID) (Driver, error)
 	List(ctx context.Context) ([]Driver, error)
 	ListPage(ctx context.Context, f ListFilter) (Page, error)
+	SetDuty(ctx context.Context, id uuid.UUID, onDuty bool) (Driver, error)
 }
 
 // Provisioner is the identity half of onboarding (a Keycloak Admin
@@ -238,6 +264,10 @@ func (s *Service) List(ctx context.Context) ([]Driver, error) {
 
 func (s *Service) ListPage(ctx context.Context, f ListFilter) (Page, error) {
 	return s.repo.ListPage(ctx, f)
+}
+
+func (s *Service) SetDuty(ctx context.Context, id uuid.UUID, onDuty bool) (Driver, error) {
+	return s.repo.SetDuty(ctx, id, onDuty)
 }
 
 // OnboardInput is the operator-supplied request to bring a new driver

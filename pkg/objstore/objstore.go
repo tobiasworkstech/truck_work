@@ -77,4 +77,11 @@ func (c *Client) Get(ctx context.Context, key string) (io.ReadCloser, string, in
 	return obj, info.ContentType, info.Size, nil
 }
 
+func (c *Client) Delete(ctx context.Context, key string) error {
+	if err := c.mc.RemoveObject(ctx, c.bucket, key, minio.RemoveObjectOptions{}); err != nil {
+		return fmt.Errorf("delete %s: %w", key, err)
+	}
+	return nil
+}
+
 func (c *Client) Bucket() string { return c.bucket }

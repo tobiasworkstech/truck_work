@@ -89,3 +89,27 @@ func TestValidation_StaffBadInputIs400(t *testing.T) {
 		})
 	}
 }
+
+func TestDutyRBACAndValidation(t *testing.T) {
+	srv := newTestServer()
+	defer srv.Close()
+	id := "/drivers/22222222-2222-2222-2222-222222222222/duty"
+	cases := []struct {
+		name, method, path, token, body string
+		want                            int
+	}{
+		{"no token me", "GET", "/drivers/me", "", "", 401},
+		{"staff is not a driver", "GET", "/drivers/me", "truckwork-dev-admin", "", 403},
+		{"customer me", "GET", "/drivers/me", "truckwork-dev-customer", "", 403},
+		{"customer my duty", "PUT", "/drivers/me/duty", "truckwork-dev-customer", `{"on_duty":true}`, 403},
+		{"driver cannot set another's duty", "PUT", id, "truckwork-dev-driver", `{"on_duty":false}`, 403},
+		{"missing on_duty", "PUT", "/drivers/me/duty", "truckwork-dev-driver", `{}`, 400},
+		{"staff missing on_duty", "PUT", id, "truckwork-dev-admin", `{}`, 400},
+		{"staff bad id", "PUT", "/drivers/nope/duty", "truckwork-dev-admin", `{"on_duty":true}`, 400},
+	}
+	for _, c := range cases {
+		if got := do(t, srv, c.method, c.path, c.token, c.body); got != c.want {
+			t.Errorf("%s = %d, want %d", c.name, got, c.want)
+		}
+	}
+}

@@ -2308,6 +2308,7 @@
       "emailVerified": true,
       "requiredActions": [],
       "realmRoles": [
+        "offline_access",
         "admin",
         "dispatcher"
       ],
@@ -2329,6 +2330,7 @@
       "emailVerified": true,
       "requiredActions": [],
       "realmRoles": [
+        "offline_access",
         "driver"
       ],
       "credentials": [
@@ -2349,6 +2351,7 @@
       "emailVerified": true,
       "requiredActions": [],
       "realmRoles": [
+        "offline_access",
         "driver"
       ],
       "credentials": [
@@ -2369,6 +2372,7 @@
       "emailVerified": true,
       "requiredActions": [],
       "realmRoles": [
+        "offline_access",
         "customer"
       ],
       "credentials": [
@@ -2389,6 +2393,7 @@
       "emailVerified": true,
       "requiredActions": [],
       "realmRoles": [
+        "offline_access",
         "driver"
       ],
       "credentials": [

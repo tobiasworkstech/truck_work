@@ -1,4 +1,5 @@
 import { gatewayUrl } from '../env';
+import { reportSessionRejected } from '../auth/rejected';
 import { tokenStore } from '../auth/token';
 
 export class ApiError extends Error {
@@ -35,6 +36,7 @@ async function request<T>(
   });
   if (!res.ok) {
     const text = await res.text().catch(() => '');
+    if (res.status === 401 && !token) reportSessionRejected();
     throw new ApiError(res.status, text || `${res.status} ${res.statusText}`);
   }
   if (res.status === 204) return undefined as T;
@@ -45,9 +47,15 @@ async function request<T>(
 
 export const dispatchApi = {
   get: <T>(path: string) => request<T>('/api/dispatch', path),
-  post: <T>(path: string, body?: unknown) =>
+  post: <T>(path: string, body?: unknown, headers?: Record<string, string>) =>
     request<T>('/api/dispatch', path, {
       method: 'POST',
+      headers,
+      body: body == null ? undefined : JSON.stringify(body),
+    }),
+  put: <T>(path: string, body?: unknown) =>
+    request<T>('/api/dispatch', path, {
+      method: 'PUT',
       body: body == null ? undefined : JSON.stringify(body),
     }),
 };
@@ -74,6 +82,11 @@ export const trackingApi = {
 
 export const trucksApi = {
   get: <T>(path: string) => request<T>('/api/trucks', path),
+  put: <T>(path: string, body?: unknown) =>
+    request<T>('/api/trucks', path, {
+      method: 'PUT',
+      body: body == null ? undefined : JSON.stringify(body),
+    }),
   post: <T>(path: string, body?: unknown) =>
     request<T>('/api/trucks', path, {
       method: 'POST',
@@ -97,9 +110,10 @@ export const invoicesApi = {
 
 export const payoutsApi = {
   get: <T>(path: string) => request<T>('/api/payouts', path),
-  post: <T>(path: string, body?: unknown) =>
+  post: <T>(path: string, body?: unknown, headers?: Record<string, string>) =>
     request<T>('/api/payouts', path, {
       method: 'POST',
+      headers,
       body: body == null ? undefined : JSON.stringify(body),
     }),
   put: <T>(path: string, body?: unknown) =>

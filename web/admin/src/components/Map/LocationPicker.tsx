@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import Map, {
   Marker,
   NavigationControl,
@@ -78,7 +79,8 @@ export function LocationPicker({
   const [error, setError] = useState<string | null>(null);
   const mapRef = useRef<MapRef | null>(null);
 
-  // Reset state every time the modal opens.
+  // Reset state every time the modal opens, and only then: a caller that
+  // re-renders (a polling list) passes a new `initial` object each time.
   useEffect(() => {
     if (!open) return;
     if (initial) {
@@ -91,7 +93,7 @@ export function LocationPicker({
     setSearch('');
     setHits([]);
     setError(null);
-  }, [open, initial]);
+  }, [open]);
 
   // Reverse-geocode after every pin move.
   useEffect(() => {
@@ -153,7 +155,9 @@ export function LocationPicker({
     ? { longitude: initial.lng, latitude: initial.lat, zoom: 13 }
     : { longitude: -98.5795, latitude: 39.8283, zoom: 3 };
 
-  return (
+  // Rendered into <body>: a card keeps a transform from its entry animation,
+  // which would trap this fixed overlay inside the card that opened it.
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
@@ -325,6 +329,7 @@ export function LocationPicker({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

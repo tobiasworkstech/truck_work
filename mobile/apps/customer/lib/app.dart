@@ -8,6 +8,10 @@ import 'screens/invoices_screen.dart';
 import 'screens/job_detail_screen.dart';
 import 'screens/jobs_screen.dart';
 import 'screens/login_screen.dart';
+import 'screens/order_detail_screen.dart';
+import 'screens/orders_screen.dart';
+import 'screens/request_haul_screen.dart';
+import 'screens/requests_screen.dart';
 
 final _routerProvider = Provider<GoRouter>((ref) {
   return GoRouter(
@@ -26,8 +30,19 @@ final _routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state, child) => _Shell(child: child),
         routes: [
           GoRoute(path: '/jobs', builder: (_, __) => const JobsScreen()),
+          GoRoute(path: '/orders', builder: (_, _) => const OrdersScreen()),
+          GoRoute(path: '/requests', builder: (_, __) => const RequestsScreen()),
           GoRoute(path: '/invoices', builder: (_, __) => const InvoicesScreen()),
         ],
+      ),
+      GoRoute(
+        path: '/orders/:id',
+        builder: (_, st) =>
+            OrderDetailScreen(orderId: st.pathParameters['id']!),
+      ),
+      GoRoute(
+        path: '/requests/new',
+        builder: (_, __) => const RequestHaulScreen(),
       ),
       GoRoute(
         path: '/jobs/:id',
@@ -58,7 +73,12 @@ class _Shell extends ConsumerWidget {
   const _Shell({required this.child});
   final Widget child;
 
-  int _indexFor(String loc) => loc.startsWith('/invoices') ? 1 : 0;
+  static const _tabs = ['/jobs', '/orders', '/requests', '/invoices'];
+
+  int _indexFor(String loc) {
+    final i = _tabs.indexWhere(loc.startsWith);
+    return i < 0 ? 0 : i;
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -69,9 +89,11 @@ class _Shell extends ConsumerWidget {
         selectedIndex: _indexFor(loc),
         destinations: const [
           NavigationDestination(icon: Icon(Icons.local_shipping), label: 'Jobs'),
+          NavigationDestination(icon: Icon(Icons.inventory_2), label: 'Orders'),
+          NavigationDestination(icon: Icon(Icons.add_road), label: 'Requests'),
           NavigationDestination(icon: Icon(Icons.receipt_long), label: 'Invoices'),
         ],
-        onDestinationSelected: (i) => context.go(i == 0 ? '/jobs' : '/invoices'),
+        onDestinationSelected: (i) => context.go(_tabs[i]),
       ),
     );
   }

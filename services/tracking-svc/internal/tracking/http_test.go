@@ -1,6 +1,8 @@
 package tracking
 
 import (
+	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -145,5 +147,38 @@ func TestValidation_DriverPingBadJobIDIs400(t *testing.T) {
 	defer srv.Close()
 	if code := do(t, srv, http.MethodPost, "/tracking/ping", "truckwork-dev-driver", `{"job_id":"not-a-uuid","latitude":1,"longitude":2}`); code != http.StatusBadRequest {
 		t.Fatalf("driver ping with bad job id = %d, want 400", code)
+	}
+}
+
+// A ping without a position used to be stored as 0,0.
+func TestPingNeedsAPosition(t *testing.T) {
+	srv := newTestServer()
+	defer srv.Close()
+	for _, body := range []string{
+		`{"job_id":"j"}`,
+		`{"job_id":"j","latitude":1}`,
+		`{"job_id":"j","longitude":1}`,
+		`{"job_id":"j","latitude":null,"longitude":1}`,
+		`{"job_id":"j","latitude":90.1,"longitude":1}`,
+		`{"job_id":"j","latitude":-91,"longitude":1}`,
+		`{"job_id":"j","latitude":1,"longitude":180.5}`,
+		`{"job_id":"j","latitude":1,"longitude":-181}`,
+	} {
+		if code := do(t, srv, http.MethodPost, "/tracking/ping", "truckwork-dev-admin", body); code != http.StatusBadRequest {
+			t.Errorf("ping %s = %d, want 400", body, code)
+		}
+	}
+}
+
+func TestPingPositionKeepsSentZeroAndLimits(t *testing.T) {
+	for _, want := range [][2]float64{{0, 0}, {0, 12.5}, {90, 180}, {-90, -180}} {
+		var req PingRequest
+		body := fmt.Sprintf(`{"latitude":%v,"longitude":%v}`, want[0], want[1])
+		if err := json.Unmarshal([]byte(body), &req); err != nil {
+			t.Fatal(err)
+		}
+		if lat, lng, ok := req.position(); !ok || lat != want[0] || lng != want[1] {
+			t.Errorf("position %s = %v, %v, %v", body, lat, lng, ok)
+		}
 	}
 }

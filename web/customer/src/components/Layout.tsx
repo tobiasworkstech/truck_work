@@ -1,9 +1,10 @@
 import { NavLink, Outlet } from 'react-router-dom';
 import { Logo } from './Logo';
+import { SessionEnded } from './SessionEnded';
 import { useSession, loginRedirect, logoutRedirect } from '../auth/session';
 
 export function Layout() {
-  const { claims, loading } = useSession();
+  const { claims, loading, ended } = useSession();
 
   return (
     <div className="app">
@@ -29,6 +30,9 @@ export function Layout() {
           <NavLink to="/" end>
             Jobs
           </NavLink>
+          <NavLink to="/request">Request a haul</NavLink>
+          <NavLink to="/requests">Requests</NavLink>
+          <NavLink to="/orders">Orders</NavLink>
           <NavLink to="/invoices">Invoices</NavLink>
         </nav>
 
@@ -55,7 +59,7 @@ export function Layout() {
       </header>
 
       <main className="main">
-        <Outlet />
+        {ended ? <SessionEnded /> : <Outlet />}
       </main>
       <NavLink className="settings-link" to="/theme" title="Theme" aria-label="Theme settings">
         <span aria-hidden>⚙</span>

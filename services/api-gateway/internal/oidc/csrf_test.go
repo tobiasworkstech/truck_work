@@ -39,7 +39,7 @@ func TestSessionMiddlewareCrossSite(t *testing.T) {
 		t.Fatal(err)
 	}
 	var reached string
-	h := SessionMiddleware(codec, TrustedOrigins(allowed, redirectURL), discard)(
+	h := SessionMiddleware(NewSessions(codec, discard), TrustedOrigins(allowed, redirectURL), discard)(
 		http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 			reached = "upstream " + r.Header.Get("Authorization")
 		}))
@@ -103,7 +103,7 @@ func testHandler(t *testing.T) *Handler {
 	t.Helper()
 	var issuer *httptest.Server
 	issuer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"end_session_endpoint":"` + issuer.URL + `/logout"}`))
+		w.WriteHeader(http.StatusNoContent)
 	}))
 	t.Cleanup(issuer.Close)
 	codec, err := gwsession.New("test-key")
@@ -111,10 +111,11 @@ func testHandler(t *testing.T) *Handler {
 		t.Fatal(err)
 	}
 	return &Handler{
+		Sessions:        NewSessions(codec, discard),
+		EndSessionURL:   issuer.URL + "/logout",
 		OAuth2:          &oauth2.Config{ClientID: "client"},
 		Session:         codec,
 		Log:             discard,
-		IssuerURL:       issuer.URL,
 		DefaultReturnTo: "https://app.example.com",
 		ReturnOrigins:   TrustedOrigins(allowed, ""),
 		TrustedOrigins:  TrustedOrigins(allowed, redirectURL),

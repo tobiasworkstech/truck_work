@@ -3,6 +3,7 @@
 
 import { useEffect, useState } from 'react';
 import { gatewayUrl } from '../env';
+import { onSessionRejected } from './rejected';
 import { tokenStore } from './token';
 
 export interface SessionClaims {
@@ -13,9 +14,11 @@ export interface SessionClaims {
   roles?: string[];
 }
 
-let cached: { claims: SessionClaims | null; loading: boolean } = {
+// `ended`: the user was signed in and the server has since ended the session.
+let cached: { claims: SessionClaims | null; loading: boolean; ended: boolean } = {
   claims: null,
   loading: true,
+  ended: false,
 };
 const listeners = new Set<(s: typeof cached) => void>();
 
@@ -59,12 +62,14 @@ function devTokenClaims(token: string): SessionClaims | null {
   return null;
 }
 
-async function fetchMe(): Promise<SessionClaims | null> {
+// 'unknown': the server could not say, which is not the same as signed out.
+async function fetchMe(): Promise<SessionClaims | null | 'unknown'> {
   try {
     const res = await fetch(`${gatewayUrl}/oauth/me`, {
       credentials: 'include',
     });
-    if (!res.ok) return null;
+    if (res.status === 401) return null;
+    if (!res.ok) return 'unknown';
     const body = (await res.json()) as {
       sub?: string;
       name?: string;
@@ -80,31 +85,45 @@ async function fetchMe(): Promise<SessionClaims | null> {
       roles: body.roles ?? [],
     };
   } catch {
-    return null;
+    return 'unknown';
   }
 }
 
 export async function refresh(): Promise<void> {
-  cached = { claims: cached.claims, loading: true };
+  cached = { ...cached, loading: true };
   publish();
   const bearer = tokenStore.get();
   let claims: SessionClaims | null = null;
   if (bearer) {
     claims = devTokenClaims(bearer) ?? decodeJwt(bearer);
   }
+  let ended = false;
   if (!claims) {
-    claims = await fetchMe();
+    const me = await fetchMe();
+    claims = me === 'unknown' ? cached.claims : me;
+    ended = me === null ? cached.ended || cached.claims !== null : me === 'unknown' && cached.ended;
   }
-  cached = { claims, loading: false };
+  cached = { claims, loading: false, ended };
   publish();
 }
+
+let checking: Promise<void> | null = null;
+
+// An API call was refused: ask once whether the session is over.
+function sessionRejected(): void {
+  if (!cached.claims || checking) return;
+  checking = refresh().finally(() => {
+    checking = null;
+  });
+}
+onSessionRejected(sessionRejected);
 
 refresh();
 tokenStore.subscribe(() => {
   void refresh();
 });
 
-export function useSession(): { claims: SessionClaims | null; loading: boolean } {
+export function useSession(): typeof cached {
   const [snap, setSnap] = useState(cached);
   useEffect(() => {
     setSnap(cached);
@@ -124,6 +143,8 @@ export function loginRedirect(returnTo?: string): void {
 }
 
 export function logoutRedirect(returnTo?: string): void {
+  // Signing out is not a session that ended on its own.
+  cached = { claims: null, loading: true, ended: false };
   tokenStore.set(null);
   const back = returnTo ?? window.location.origin + '/';
   // Logout changes state, so the gateway accepts only a POST. A form

@@ -1,25 +1,56 @@
 library truck_work_core;
 
+// What a failed API call throws, so the apps can read its status code.
+export 'package:dio/dio.dart'
+    show DioException, DioExceptionType, RequestOptions, Response;
+
 export 'src/api/api_client.dart';
+export 'src/api/auth_interceptor.dart';
 export 'src/api/dispatch_api.dart';
 export 'src/api/env.dart';
 export 'src/api/invoice_api.dart';
 export 'src/api/payout_api.dart';
+export 'src/api/photo_fetch.dart';
 export 'src/api/ticket_api.dart';
 export 'src/api/tracking_api.dart';
+export 'src/api/truck_api.dart';
+export 'src/api/urls.dart';
+export 'src/queue/queue_store.dart';
+export 'src/queue/queued_action.dart';
+export 'src/queue/trip_api.dart';
+export 'src/queue/trip_queue.dart';
+export 'src/queue/trip_queue_provider.dart';
+export 'src/queue/trip_view.dart';
 export 'src/services/location_tracker.dart';
 export 'src/services/route_simulator.dart';
 export 'src/services/trip_controller.dart';
+export 'src/services/trip_tracking.dart';
 export 'src/auth/auth_controller.dart';
+export 'src/auth/auth_session.dart';
 export 'src/auth/jwt_claims.dart';
 export 'src/auth/keycloak_auth.dart';
 export 'src/auth/oidc_config.dart';
 export 'src/auth/token_store.dart';
+export 'src/models/booking_request.dart';
+export 'src/models/driver_profile.dart';
+export 'src/models/eta.dart';
+export 'src/models/expense.dart';
+export 'src/models/message.dart';
+export 'src/models/settlement.dart';
+export 'src/models/truck.dart';
+export 'src/models/incident.dart';
+export 'src/models/order.dart';
 export 'src/models/invoice.dart';
+export 'src/models/job_event.dart';
+export 'src/models/reasons.dart';
 export 'src/models/job.dart';
+export 'src/models/payment.dart';
 export 'src/models/payout.dart';
 export 'src/models/ticket.dart';
 export 'src/theme/app_theme.dart';
 export 'src/theme/brand_logo.dart';
 export 'src/theme/status_badge.dart';
 export 'src/util/maps_link.dart';
+export 'src/util/money.dart';
+export 'src/util/offer.dart';
+export 'src/util/poll.dart';

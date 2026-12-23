@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"path"
 	"strings"
 	"time"
 )
@@ -39,10 +40,10 @@ type Router struct {
 }
 
 type routeProxy struct {
-	prefix string
-	label  string
+	prefix   string
+	label    string
 	upstream *url.URL
-	proxy *httputil.ReverseProxy
+	proxy    *httputil.ReverseProxy
 }
 
 func New(routes []Route, log *slog.Logger) (*Router, error) {
@@ -95,6 +96,13 @@ func New(routes []Route, log *slog.Logger) (*Router, error) {
 // prefix. The router itself is the http.Handler the gateway mux mounts
 // at "/api/".
 func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	// Routes under /internal/ are for calls between services (the bank's
+	// webhooks among them), and /metrics for Prometheus: neither is
+	// reachable from outside.
+	if internalPath(req.URL.Path) {
+		http.NotFound(w, req)
+		return
+	}
 	for _, rp := range r.routes {
 		if strings.HasPrefix(req.URL.Path, rp.prefix) || req.URL.Path == strings.TrimSuffix(rp.prefix, "/") {
 			rp.proxy.ServeHTTP(w, req)
@@ -102,6 +110,24 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	http.NotFound(w, req)
+}
+
+// internalPath reports whether the upstream path of /api/<service>/<rest>
+// starts with internal, once cleaned, or is the service's metrics, which carry
+// business numbers and are for Prometheus only.
+func internalPath(p string) bool {
+	parts := strings.SplitN(strings.TrimPrefix(path.Clean("/"+p), "/"), "/", 4)
+	if len(parts) >= 3 && parts[0] == "api" && (parts[2] == "internal" ||
+		(parts[2] == "metrics" && len(parts) == 3)) {
+		return true
+	}
+	// The same check on the path as sent, which the upstream receives.
+	raw := strings.SplitN(strings.TrimPrefix(p, "/"), "/", 3)
+	if len(raw) != 3 {
+		return false
+	}
+	rest := strings.TrimLeft(raw[2], "/")
+	return rest == "metrics" || rest == "metrics/" || strings.HasPrefix(rest, "internal/")
 }
 
 // Labels returns the configured upstream labels — handy for /healthz

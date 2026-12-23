@@ -70,7 +70,7 @@ export function MyJobs() {
           {jobs.map((job) => (
             <Link key={job.id} to={`/jobs/${job.id}`} className="list-item">
               <div className="top">
-                <span className="title">{job.pickup} {'->'} {job.dropoff}</span>
+                <span className="title">{job.pickup} → {job.dropoff}</span>
                 <StatusBadge status={job.status} />
               </div>
               <span className="sub">

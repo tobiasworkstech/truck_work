@@ -87,3 +87,43 @@ func TestReadSessionAbsentCookie(t *testing.T) {
 		t.Errorf("absent cookie = (%v, %v), want (nil, nil)", s, err)
 	}
 }
+
+// Each token has its own cookie, so both stay under the browser's limit.
+func TestTokenCookies(t *testing.T) {
+	c, _ := New("dev")
+	now := time.Now()
+	s := Session{AccessToken: strings.Repeat("x", 2400), SID: "sid", ExpiresAt: now.Add(-time.Second)}
+	rt := Refresh{Token: strings.Repeat("y", 2000), SID: "sid", ExpiresAt: now.Add(30 * time.Minute)}
+	rec := httptest.NewRecorder()
+	if err := c.WriteTokens(rec, s, rt, false); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	for _, ck := range rec.Result().Cookies() {
+		if len(ck.Value) >= 4096 || !ck.HttpOnly || ck.MaxAge < 29*60 {
+			t.Errorf("%s: %d bytes, HttpOnly %v, MaxAge %d", ck.Name, len(ck.Value), ck.HttpOnly, ck.MaxAge)
+		}
+		req.AddCookie(ck)
+	}
+	got, err := c.ReadSession(req)
+	if err != nil || got == nil || !got.Expired(now) {
+		t.Fatalf("an expired session must still be readable: %v %v", got, err)
+	}
+	if r := c.ReadRefresh(req, *got); r == nil || r.Token != rt.Token {
+		t.Fatal("refresh token not read back")
+	}
+	req.AddCookie(&http.Cookie{Name: "other", Value: "1"})
+	StripCookies(req)
+	if h := req.Header.Get("Cookie"); h != "other=1" {
+		t.Errorf("forwarded cookies = %q", h)
+	}
+}
+
+func TestOversizedCookieIsAnError(t *testing.T) {
+	c, _ := New("dev")
+	err := c.WriteSession(httptest.NewRecorder(),
+		Session{AccessToken: strings.Repeat("x", 4000), ExpiresAt: time.Now().Add(time.Minute)}, false)
+	if err == nil {
+		t.Fatal("want an error instead of a cookie the browser drops")
+	}
+}

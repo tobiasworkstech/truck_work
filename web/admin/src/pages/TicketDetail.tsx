@@ -6,6 +6,7 @@ import { AutoRefresh } from '../components/AutoRefresh';
 import { ErrorBox } from '../components/ErrorBox';
 import { StatusBadge } from '../components/StatusBadge';
 import { AuthedImage } from '../components/AuthedImage';
+import { TicketReview } from '../components/TicketReview';
 
 const REFRESH_MS = 8000;
 
@@ -42,7 +43,8 @@ export function TicketDetail() {
   });
 
   if (ticket.isLoading) return <p className="muted">Loading…</p>;
-  if (ticket.error) return <ErrorBox error={ticket.error} />;
+  // A failed refresh keeps the ticket, and anything half typed, on screen.
+  if (ticket.error && !ticket.data) return <ErrorBox error={ticket.error} />;
   if (!ticket.data) return null;
 
   const t = ticket.data.ticket;
@@ -126,6 +128,13 @@ export function TicketDetail() {
         </table>
       </div>
 
+      {t.review_status && t.review_status !== 'none' && (
+        <div className="card">
+          <h2>Customer review</h2>
+          <TicketReview ticket={t} />
+        </div>
+      )}
+
       {urls.length > 0 && (
         <div className="card">
           <h2>Photos ({urls.length})</h2>
@@ -136,7 +145,7 @@ export function TicketDetail() {
                 url={u}
                 alt={`Ticket photo ${i + 1}`}
                 style={{ width: 120, height: 90, objectFit: 'cover', borderRadius: 8, border: '1px solid var(--border)', cursor: 'pointer' }}
-                onClick={() => window.open(u, '_blank', 'noopener,noreferrer')}
+                onClick={(resolved) => window.open(resolved, '_blank', 'noopener,noreferrer')}
               />
             ))}
           </div>

@@ -5,20 +5,16 @@ import 'package:truck_work_core/truck_work_core.dart';
 
 /// Polls every 8s so trip status changes (driver accepts, en_route, completed)
 /// show up automatically without the customer having to pull-to-refresh.
-final _customerJobsProvider = StreamProvider.autoDispose<List<Job>>((ref) async* {
+final _customerJobsProvider = StreamProvider.autoDispose<List<Job>>((ref) {
   final api = ref.watch(dispatchApiProvider);
-  final auth = ref.watch(authControllerProvider);
-  List<Job>? last;
-  while (true) {
-    try {
-      last = _byNewestCreated(await api.listJobs(customerId: auth.subject));
-      yield last;
-    } catch (e) {
-      if (last == null) rethrow;
-      yield last;
-    }
-    await Future<void>.delayed(const Duration(seconds: 8));
-  }
+  // Not the whole state: a token refresh must not reload the screen.
+  final subject =
+      ref.watch(authControllerProvider.select((a) => a.subject));
+  return pollStream<List<Job>>(
+    ref,
+    () async => _byNewestCreated(await api.listJobs(customerId: subject)),
+    every: const Duration(seconds: 8),
+  );
 });
 
 // Newest-created first: the API sorts by scheduled_at, so a job booked
@@ -66,7 +62,7 @@ class JobsScreen extends ConsumerWidget {
             ? const _EmptyState(
                 icon: Icons.local_shipping_outlined,
                 title: 'No jobs yet',
-                hint: 'Once you book a pickup, you\'ll see it here with live status.',
+                hint: 'Request a haul from the Requests tab. Approved jobs show here with live status.',
               )
             : RefreshIndicator(
                 onRefresh: () async => ref.invalidate(_customerJobsProvider),
@@ -301,7 +297,8 @@ class _ErrorState extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Center(
-      child: Padding(
+      // Scrolls: a long error message must not overflow a small phone.
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(32),
         child: Column(
           mainAxisSize: MainAxisSize.min,

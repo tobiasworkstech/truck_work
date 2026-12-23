@@ -3,7 +3,12 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 /// Persists the access token, refresh token, and a few cached claims so
 /// the app can boot signed-in without re-prompting Keycloak.
 class TokenStore {
-  TokenStore({FlutterSecureStorage? storage}) : _storage = storage ?? const FlutterSecureStorage();
+  TokenStore({FlutterSecureStorage? storage})
+      : _storage = storage ??
+            const FlutterSecureStorage(
+              // A token refresh during a trip happens with the phone locked.
+              iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock_this_device),
+            );
 
   final FlutterSecureStorage _storage;
 
@@ -34,8 +39,9 @@ class TokenStore {
     required String role,
     DateTime? expiresAt,
   }) async {
-    await _storage.write(key: _kAccess, value: accessToken);
+    // Refresh token first: a rotated one must not be lost to a crash here.
     await _storage.write(key: _kRefresh, value: refreshToken);
+    await _storage.write(key: _kAccess, value: accessToken);
     await _storage.write(key: _kIdToken, value: idToken);
     await _storage.write(key: _kSubject, value: subject);
     await _storage.write(key: _kRole, value: role);
@@ -44,7 +50,8 @@ class TokenStore {
 
   Future<void> clear() async {
     for (final k in const [_kAccess, _kRefresh, _kIdToken, _kSubject, _kRole, _kExpiresAt]) {
-      await _storage.delete(key: k);
+      // Without an accessibility filter, so items saved by older versions go too.
+      await _storage.delete(key: k, iOptions: const IOSOptions(accessibility: null));
     }
   }
 }
